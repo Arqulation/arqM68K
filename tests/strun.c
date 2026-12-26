@@ -4,7 +4,8 @@
 
 // strun tos frames [disk [disk]]: runs the ST without a screen, and says what it came to. From the environment: MONO=1, RAM=<KB>,
 // PICTURE=<file>.ppm at the end, KEYS="frame:scancode ..." (each held for four frames), STICK="frame:value ...", CLICK="frame ...",
-// STATES=1 (saves, runs on, loads and runs again: the same picture and sound?), TRACE=1 (each fifty frames)
+// STATES=1 (saves, runs on, loads and runs again: the same picture and sound?), TRACE=1 (each fifty frames),
+// and THUMBS=<file> with SHOTS
 #include "disk.h"
 #include "st/st.h"
 
@@ -67,6 +68,20 @@ static void frame(int n) {
 	}
 }
 
+// SHOTS="frame ...": a small picture at each, onto the end of THUMBS
+static void thumb(void) {
+	FILE* const f = fopen(getenv("THUMBS"), "ab");
+	for (int y = 0; f && y < 136; y++) {
+		for (int x = 0; x < 208; x++) {
+			uint32_t const c = st.picture[y * st.height / 136 * ST_WIDTH + x * st.width / 208];
+			fputc((int) (c >> 16 & 255), f), fputc((int) (c >> 8 & 255), f), fputc((int) (c & 255), f);
+		}
+	}
+	if (f) {
+		fclose(f);
+	}
+}
+
 int main(int argc, char** argv) {
 	if (argc < 3) {
 		return 2;
@@ -94,6 +109,9 @@ int main(int argc, char** argv) {
 	clock_gettime(CLOCK_MONOTONIC, &a);
 	for (int n = 0; n < frames; n++) {
 		frame(n);
+		if (getenv("THUMBS") && at("SHOTS", n, 1)) {
+			thumb();
+		}
 		if (getenv("TRACE") && n % 50 == 49) {
 			printf("%d pc %06X line %d shift %d sync %d base %02X%02X track %d busy %d dma %06X loudest %d\n", n + 1, stCpuPc(), st.m.line, st.m.shift, st.m.sync, st.m.baseHigh,
 				st.m.baseMid, st.m.fdc.cylinder[0], st.m.fdc.busy, st.m.dmaAt, loudest);

@@ -1,0 +1,222 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "atari.h"
+#include "files.h"
+#include "options.h"
+#include "st/st.h"
+
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+static struct St st;
+static bool on;
+
+bool atariOn(void) { return on; }
+
+// The ST's scan code for each of the Amiga's keys, by where they are and what they're for; its Undo and Insert are the Amiga keys
+static uint8_t const scan[0x68] = {
+	[0x00] = 0x29, [0x01] = 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x2B, [0x0F] = 0x70,
+	[0x10] = 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, [0x1D] = 0x6D, 0x6E, 0x6F,
+	[0x20] = 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, [0x2D] = 0x6A, 0x6B, 0x6C,
+	[0x30] = 0x60, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, [0x3C] = 0x71, 0x67, 0x68, 0x69,
+	[0x40] = 0x39, 0x0E, 0x0F, 0x72, 0x1C, 0x01, 0x53, [0x4A] = 0x4A, [0x4C] = 0x48, 0x50, 0x4D, 0x4B,
+	[0x50] = 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x63, 0x64, 0x65, 0x66, 0x4E, 0x62,
+	[0x60] = 0x2A, 0x36, 0x3A, 0x1D, 0x38, 0x38, 0x61, 0x52,
+};
+
+static const struct OskKey keys[] = {
+	{ "ESC", 0, 0, 3, 0, 0x45 }, { "F1", 0, 3, 3, 0, 0x50 }, { "F2", 0, 6, 3, 0, 0x51 }, { "F3", 0, 9, 3, 0, 0x52 },
+	{ "F4", 0, 12, 3, 0, 0x53 }, { "F5", 0, 15, 3, 0, 0x54 }, { "F6", 0, 18, 3, 0, 0x55 }, { "F7", 0, 21, 3, 0, 0x56 },
+	{ "F8", 0, 24, 3, 0, 0x57 }, { "F9", 0, 27, 3, 0, 0x58 }, { "F10", 0, 30, 4, 0, 0x59 },
+	{ "GRV", 1, 0, 2, 0, 0x00 }, { "1", 1, 2, 2, 0, 0x01 }, { "2", 1, 4, 2, 0, 0x02 }, { "3", 1, 6, 2, 0, 0x03 },
+	{ "4", 1, 8, 2, 0, 0x04 }, { "5", 1, 10, 2, 0, 0x05 }, { "6", 1, 12, 2, 0, 0x06 }, { "7", 1, 14, 2, 0, 0x07 },
+	{ "8", 1, 16, 2, 0, 0x08 }, { "9", 1, 18, 2, 0, 0x09 }, { "0", 1, 20, 2, 0, 0x0A }, { "-", 1, 22, 2, 0, 0x0B },
+	{ "=", 1, 24, 2, 0, 0x0C }, { "\\", 1, 26, 2, 0, 0x0D }, { "BS", 1, 28, 3, 0, 0x41 }, { "DEL", 1, 31, 3, 0, 0x46 },
+	{ "TAB", 2, 0, 3, 0, 0x42 }, { "Q", 2, 3, 2, 0, 0x10 }, { "W", 2, 5, 2, 0, 0x11 }, { "E", 2, 7, 2, 0, 0x12 },
+	{ "R", 2, 9, 2, 0, 0x13 }, { "T", 2, 11, 2, 0, 0x14 }, { "Y", 2, 13, 2, 0, 0x15 }, { "U", 2, 15, 2, 0, 0x16 },
+	{ "I", 2, 17, 2, 0, 0x17 }, { "O", 2, 19, 2, 0, 0x18 }, { "P", 2, 21, 2, 0, 0x19 }, { "[", 2, 23, 2, 0, 0x1A },
+	{ "]", 2, 25, 2, 0, 0x1B }, { "RETURN", 2, 27, 7, 0, 0x44 },
+	{ "CTRL", 3, 0, 4, 0, 0x63 }, { "A", 3, 4, 2, 0, 0x20 }, { "S", 3, 6, 2, 0, 0x21 }, { "D", 3, 8, 2, 0, 0x22 },
+	{ "F", 3, 10, 2, 0, 0x23 }, { "G", 3, 12, 2, 0, 0x24 }, { "H", 3, 14, 2, 0, 0x25 }, { "J", 3, 16, 2, 0, 0x26 },
+	{ "K", 3, 18, 2, 0, 0x27 }, { "L", 3, 20, 2, 0, 0x28 }, { ";", 3, 22, 2, 0, 0x29 }, { "'", 3, 24, 2, 0, 0x2A },
+	{ "HELP", 3, 26, 4, 0, 0x5F }, { "UNDO", 3, 30, 4, 0, 0x66 },
+	{ "SHIFT", 4, 0, 5, 0, 0x60 }, { "Z", 4, 5, 2, 0, 0x31 }, { "X", 4, 7, 2, 0, 0x32 }, { "C", 4, 9, 2, 0, 0x33 },
+	{ "V", 4, 11, 2, 0, 0x34 }, { "B", 4, 13, 2, 0, 0x35 }, { "N", 4, 15, 2, 0, 0x36 }, { "M", 4, 17, 2, 0, 0x37 },
+	{ ",", 4, 19, 2, 0, 0x38 }, { ".", 4, 21, 2, 0, 0x39 }, { "/", 4, 23, 2, 0, 0x3A }, { "SHIFT", 4, 25, 3, 0, 0x61 },
+	{ "^", 4, 28, 2, 0, 0x4C }, { "INS", 4, 30, 4, 0, 0x67 },
+	{ "ALT", 5, 0, 4, 0, 0x64 }, { "SPACE", 5, 4, 18, 0, 0x40 }, { "CAPS", 5, 22, 4, 0, 0x62 }, { "{", 5, 26, 2, 0, 0x4F },
+	{ "~", 5, 28, 2, 0, 0x4D }, { "}", 5, 30, 2, 0, 0x4E },
+};
+const struct OskPage atariPage = { "KEYBOARD", keys, sizeof(keys) / sizeof(*keys) };
+
+// --- TOS, by what each version's header says of it whatever the file is called
+
+enum { TOS_BEST = 1000 };
+
+// How well a file does as the TOS asked for (0 for any), and in which country's: 0 when it isn't one this machine can have
+static int suits(const uint8_t* d, size_t size, int wanted, bool ntsc) {
+	if ((size != 192 << 10 && size != 256 << 10) || d[0] != 0x60) {
+		return 0;
+	}
+	int const version = d[2] << 8 | d[3], country = d[0x1D] >> 1;
+	uint32_t const at = (uint32_t) d[8] << 24 | (uint32_t) d[9] << 16 | (uint32_t) d[10] << 8 | d[11];
+	if (at != (size == 192 << 10 ? 0xFC0000u : 0xE00000u) || version > 0x104 || (wanted && version != wanted)) {
+		return 0;
+	}
+	int const age = version == 0x102 ? 40 : version == 0x104 ? 30 : version == 0x100 ? 20 : 10;
+	// English first: 0 is the United States' and 3 the United Kingdom's; the header's lowest bit is PAL
+	return 100 + age * 5 + (country == 0 || country == 3 ? 50 : 0) + (!(d[0x1D] & 1) == ntsc ? 25 : 0);
+}
+
+static void look(const char* folder, int wanted, bool ntsc, int* best, char* bestPath, size_t room) {
+	DIR* const files = opendir(folder);
+	for (const struct dirent* e; files && (e = readdir(files));) {
+		char path[4096];
+		struct stat about;
+		int const n = snprintf(path, sizeof(path), "%s/%s", folder, e->d_name);
+		if (n >= (int) sizeof(path) || stat(path, &about) || !S_ISREG(about.st_mode) || (about.st_size != 192 << 10 && about.st_size != 256 << 10)) {
+			continue;
+		}
+		uint8_t head[32];
+		FILE* const f = fopen(path, "rb");
+		bool const read = f && fread(head, 1, sizeof(head), f) == sizeof(head);
+		if (f) {
+			fclose(f);
+		}
+		int const suited = read ? suits(head, (size_t) about.st_size, wanted, ntsc) : 0;
+		// (The same twice: the first by name, whatever order the folder's in)
+		if (suited > *best || (suited && suited == *best && strcmp(path, bestPath) < 0)) {
+			*best = suited;
+			snprintf(bestPath, room, "%s", path);
+		}
+	}
+	if (files) {
+		closedir(files);
+	}
+}
+
+static bool findTos(retro_environment_t environ, retro_log_printf_t log) {
+	const char* folder = NULL;
+	if (!environ(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &folder) || !folder) {
+		return false;
+	}
+	const char* const option = optionValue(environ, "arq_m68k_tos");
+	int const wanted = option && strchr(option, '.') ? (int) strtol(option, NULL, 10) << 8 | (int) strtol(strchr(option, '.') + 1, NULL, 16) : 0;
+	bool const ntsc = optionIs(environ, "arq_m68k_region", "ntsc");
+	char path[4096] = "", inner[4096];
+	int best = 0;
+	look(folder, wanted, ntsc, &best, path, sizeof(path));
+	snprintf(inner, sizeof(inner), "%s/st-tos", folder);
+	look(inner, wanted, ntsc, &best, path, sizeof(path));
+	size_t size = 0;
+	uint8_t* const data = best ? arqReadFile(path, &size) : NULL;
+	bool const good = data && stSetRom(&st, data, size);
+	free(data);
+	if (good && log) {
+		log(RETRO_LOG_INFO, "arqM68K: TOS %s\n", path);
+	}
+	return good;
+}
+
+// --- The machine
+
+static void readSetup(retro_environment_t environ) {
+	const char* const ram = optionValue(environ, "arq_m68k_st_memory");
+	int const kb = ram ? atoi(ram) : 0;
+	st.ramSize = (uint32_t) (kb == 512 || kb == 2048 || kb == 4096 ? kb : 1024) << 10;
+	st.mono = optionIs(environ, "arq_m68k_st_monitor", "mono");
+}
+
+bool atariStart(retro_environment_t environ, retro_log_printf_t log, int64_t time) {
+	if (!findTos(environ, log)) {
+		arqLoadError(environ, log, "arqM68K", "the Atari ST's TOS (tos102uk.img, say) isn't in the system folder");
+		return false;
+	}
+	readSetup(environ);
+	st.disks[0] = st.disks[1] = NULL;
+	st.startTime = time;
+	stPower(&st);
+	on = true;
+	return true;
+}
+
+void atariStop(void) { on = false; }
+void atariReset(void) { stReset(&st); }
+void atariInsert(unsigned drive, struct ArqDisk* disk) {
+	if (drive < 2) {
+		stInsert(&st, (int) drive, disk, false);
+	}
+}
+unsigned atariDrives(retro_environment_t environ) { return optionIs(environ, "arq_m68k_drives", "1") ? 1 : 2; }
+
+// Two sides of 80 tracks of nine sectors, with its two tables of what's free and an empty directory
+const uint8_t* atariBlank(size_t* size) {
+	static uint8_t disk[1440 * 512];
+	static uint8_t const boot[] = { 0xE9, 0, 'S', 'a', 'v', 'e', ' ', ' ', 1, 2, 3, 0, 2, 2, 1, 0, 2, 0x70, 0, 0xA0, 5, 0xF9, 3, 0, 9, 0, 2, 0, 0, 0 };
+	memcpy(disk, boot, sizeof(boot));
+	for (int i = 0; i < 2; i++) {
+		memcpy(disk + (1 + 3 * i) * 512, "\xF9\xFF\xFF", 3);
+	}
+	*size = sizeof(disk);
+	return disk;
+}
+
+void atariRun(const struct AtariHeld* held) {
+	struct StInput* const in = &st.input;
+	static const struct { uint8_t id, line; } lines[] = {
+		{ RETRO_DEVICE_ID_JOYPAD_UP, 1 }, { RETRO_DEVICE_ID_JOYPAD_DOWN, 2 }, { RETRO_DEVICE_ID_JOYPAD_LEFT, 4 },
+		{ RETRO_DEVICE_ID_JOYPAD_RIGHT, 8 }, { RETRO_DEVICE_ID_JOYPAD_A, 0x80 }, { RETRO_DEVICE_ID_JOYPAD_B, 0x80 },
+	};
+	bool const wasStick = in->stick0;
+	memset(in, 0, sizeof(*in));
+	for (unsigned n = 0; n < sizeof(scan); n++) {
+		if (held->keys[n >> 3] >> (n & 7) & 1 && scan[n]) {
+			in->keys[scan[n] >> 3] |= (uint8_t) (1u << (scan[n] & 7));
+		}
+	}
+	for (unsigned port = 0; port < 2; port++) {
+		for (unsigned i = 0; i < sizeof(lines) / sizeof(*lines); i++) {
+			in->stick[!port] |= held->pads[port][lines[i].id] ? lines[i].line : 0;
+		}
+	}
+	bool const mouse = held->mouseX || held->mouseY || held->left || held->right;
+	in->stick0 = held->joystick || (!held->mouse && (in->stick[0] || (wasStick && !mouse)));
+	in->mouseX = held->mouseX, in->mouseY = held->mouseY;
+	in->left = held->left, in->right = held->right;
+	stRunFrame(&st);
+}
+
+bool atariTurning(void) { return st.m.fdc.busy; }
+const uint32_t* atariPicture(unsigned* width, unsigned* height, unsigned* stride) {
+	*width = (unsigned) st.width, *height = (unsigned) st.height, *stride = ST_WIDTH;
+	return st.picture;
+}
+const int16_t* atariSound(size_t* frames) {
+	*frames = (size_t) st.soundFrames;
+	return st.samples;
+}
+bool atariSixty(void) { return !st.mono && st.m.sixty; }
+
+void atariInfo(struct retro_system_av_info* info) {
+	bool const sixty = atariSixty();
+	info->geometry.base_width = st.mono ? 640 : ST_WIDTH;
+	info->geometry.base_height = st.mono ? 400 : sixty ? 240 : 274;
+	info->geometry.max_width = ST_WIDTH;
+	info->geometry.max_height = ST_HEIGHT;
+	// A medium-resolution dot is 16.04 MHz, two to a line's height; square ones are 14.75 and 12.2727
+	info->geometry.aspect_ratio = st.mono ? 1.6f : (float) (ST_WIDTH * (sixty ? 12.2727 : 14.75) / (ST_HZ * 2e-6) / (info->geometry.base_height * 2));
+	info->timing.fps = stFps(&st);
+	info->timing.sample_rate = ST_SOUND_HZ;
+}
+
+size_t atariStateSize(void) { return stStateSize(&st); }
+bool atariSave(void* out) { return stSaveState(&st, out); }
+bool atariLoad(const void* in, size_t size) { return stLoadState(&st, in, size); }
+void* atariRam(size_t* size) {
+	*size = st.ramSize;
+	return st.ram;
+}
