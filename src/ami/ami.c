@@ -429,7 +429,7 @@ void amiRunFrame(struct Ami* a) {
 	batteryRun(a);
 }
 
-// --- Save states: "arqAMI", a version and the model; the machine, the CPU and the memory it has
+// --- Save states: "arqAMI" (the core's name when they began), a version and the model; the machine, the CPU and the memory it has
 
 enum { STATE_VERSION = 20, STATE_HEAD = 16 };
 enum { INSTRUCTION_MOST = 1 << 22 };

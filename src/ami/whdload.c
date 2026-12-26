@@ -393,7 +393,7 @@ static bool addPackers(struct AmiHard* disk, const struct Packers* k, WhdSystem 
 	return !k->more && found == k->count + 1;
 }
 
-// --- What was saved: "arqAMIhd", 2, the made disk's id (two longs), how many sectors were written and each one's number
+// --- What was saved: "arqAMIhd" (from the core's first name), 2, the made disk's id (two longs), how many sectors were written and each one's number
 // and contents. The same disk is made of the same files, so they go back where they were, and save states still fit it.
 // Then the files that changed, for when WHDLoad or a Kickstart isn't the same and the disk isn't either: each one's
 // path's length and its size, or ~0 for one that's gone, its path and its contents. All longs, the high byte first

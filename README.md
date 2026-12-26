@@ -1,7 +1,8 @@
-# arqAMI
+# arqM68K
 
 An emulator of the Commodore Amiga, for ARM and x86 handhelds and desktops: a libretro core and a standalone
-app. One core for every Amiga, with the machine as a setting. The Amiga 500, 500+, 600, 1200, 3000 and
+app. One core for every Amiga, with the machine as a setting. Other computers with a 68000 are to follow: the Atari ST
+and the Sharp X68000. The Amiga 500, 500+, 600, 1200, 3000 and
 4000/030 run games from floppy disks (.adf, .ipf), the 600, 1200, 3000 and 4000 hard-disk games (.lha), and the CDTV
 and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds).
 
@@ -20,11 +21,11 @@ An .lha archive of a game installed for WHDLoad starts by itself, on the Amiga 1
 with 8 MB of fast memory, or 16 on the 3000 and the 4000, which the largest need. It needs these in the system folder too, by these names:
 
 - `WHDLoad`, the program, or `WHDLoad_usr.lha`, the package it comes in, from whdload.de. It isn't part of
-  arqAMI. Its author has the rights to it.
+  arqM68K. Its author has the rights to it.
 - `kick34005.A500` with `kick34005.A500.RTB` for the many games that run on Kickstart 1.3, and in the same way
   `kick33180.A500`, `kick40063.A600`, `kick40068.A1200` and `kick40068.A4000` for the few that ask for those.
 - `xpk_User.lha`, the XPK package from Aminet (util/pack), for the few games whose files are packed with it. It isn't
-  part of arqAMI either.
+  part of arqM68K either.
 
 What a game writes is kept in the save folder as `<game>.hdsaves`. The archive isn't changed.
 
@@ -46,7 +47,7 @@ git submodule update --init
 cmake -B build && make -C build
 ```
 
-This makes `arq_ami_libretro.so`. `-DARQ_AMI_APP=ON` builds the app too.
+This makes `arq_m68k_libretro.so`. `-DARQ_M68K_APP=ON` builds the app too.
 
 ## Testing
 

@@ -1,15 +1,15 @@
 # What the standalone app (Arqulators' app/) is for this core: its names, Android package, look and the
 # games it opens. CMake writes them into app-info.h for the C code.
-set(APP_ID arq_ami)
-set(APP_NAME arqAMI)
-set(APP_WORDMARK ARQAMI)
+set(APP_ID arq_m68k)
+set(APP_NAME arqM68K)
+set(APP_WORDMARK ARQM68K)
 set(APP_ACCENT Red)
-set(APP_JAVA_PACKAGE org.arq_ami.app)
-set(APP_JAVA_CLASS Arq_ami)
+set(APP_JAVA_PACKAGE org.arq_m68k.app)
+set(APP_JAVA_CLASS Arq_m68k)
 # Its version, and how it's built: the CMake option that turns it on, and its target.
 set(APP_VERSION 0.1)
-set(APP_BUILD_OPTION ARQ_AMI_APP)
-set(APP_BUILD_TARGET arq_ami-app)
+set(APP_BUILD_OPTION ARQ_M68K_APP)
+set(APP_BUILD_TARGET arq_m68k-app)
 # For the desktop: what it is, and the files it opens.
 set(APP_COMMENT "Amiga emulator")
 set(APP_MIME application/zip)

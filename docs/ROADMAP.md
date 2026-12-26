@@ -1,6 +1,6 @@
 # Roadmap
 
-arqAMI emulates Commodore's Amigas in one core, the machine being a setting: A500, A500+, A600, A1200, CDTV,
+arqM68K emulates Commodore's Amigas in one core, the machine being a setting: A500, A500+, A600, A1200, CDTV,
 CD32 and A4000/030. Each milestone is done when the hardware tests for its chips pass, or their failures are listed here, and
 every game of its kind starts and answers input.
 
@@ -80,6 +80,17 @@ every game of its kind starts and answers input.
 - [ ] The A4000/040's 68040
 - [x] The A3000 and its SCSI disk. Guesses: how long the disk takes to answer, and how fast its data comes
 - [ ] Its 68030's memory management, which only the access control registers are there of, and a 68882
+
+## 6. The Atari ST
+
+- [ ] The ST: the Shifter, the MMU and GLUE, the 68901, the keyboard's processor, the YM2149 and the disk controller (the last
+  two are in Arqulators)
+- [ ] The STE: its blitter, DMA sound and scrolling
+
+## 7. The Sharp X68000
+
+- [ ] The X68000: its video chips and sprites, the 68901, the DMA controller, the YM2151 and the disk controller (the last two
+  are in Arqulators), and ADPCM sound
 
 ## How the hardware is decided
 

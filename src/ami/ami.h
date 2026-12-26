@@ -55,7 +55,7 @@ struct AmiModelInfo {
 	uint32_t chipSize, slowSize;
 	uint32_t roms[4];       // the CRC-32s of the Kickstarts it runs, the best first, 0 after the last
 	uint32_t extended;      // and of the ROM it has besides, or 0
-	bool ready;             // whether arqAMI runs it yet
+	bool ready;             // whether arqM68K runs it yet
 };
 extern const struct AmiModelInfo amiModels[AMI_MODELS];
 
