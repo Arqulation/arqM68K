@@ -93,7 +93,7 @@ struct St {
 		uint8_t top, sixty;
 		uint8_t starting;        // the disk's program is still to be started
 		// The DMA chip's
-		uint16_t dmaMode;
+		uint16_t dmaMode, dmaBus;   // what last passed between the processor and the disk chip
 		uint8_t dmaSectors, dmaFill, dmaError;
 		uint16_t dmaBytes;
 		uint32_t dmaAt;

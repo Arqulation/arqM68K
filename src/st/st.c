@@ -224,7 +224,9 @@ static uint16_t diskRead(struct St* st, uint32_t address) {
 	struct StState* const m = &st->m;
 	diskRun(st);
 	if (address == 0xFF8606) {
-		return (uint16_t) (0xFFF8 | !m->dmaError | (m->dmaSectors ? 2 : 0) | (wd179xDrq(&m->fdc) ? 4 : 0));
+		// The other bits are nobody's, and hold what last passed at $FF8604: a program that takes them for the disk chip's
+		// status, which it has just read, finds no error there
+		return (uint16_t) ((m->dmaBus & 0xFFF8) | !m->dmaError | (m->dmaSectors ? 2 : 0) | (wd179xDrq(&m->fdc) ? 4 : 0));
 	}
 	if (m->dmaMode & DMA_COUNT) {
 		return 0xFF00 | m->dmaSectors;
@@ -235,7 +237,7 @@ static uint16_t diskRead(struct St* st, uint32_t address) {
 	struct Wd179xDrives const d = drives(st);
 	uint8_t const v = wd179xRead(&m->fdc, &d, m->dmaMode >> 1 & 3);
 	pins(st);
-	return 0xFF00 | v;
+	return m->dmaBus = 0xFF00 | v;
 }
 
 static void diskWrite(struct St* st, uint32_t address, uint16_t v) {
@@ -246,7 +248,10 @@ static void diskWrite(struct St* st, uint32_t address, uint16_t v) {
 			m->dmaFill = 0, m->dmaBytes = 0, m->dmaSectors = 0, m->dmaError = 0;
 		}
 		m->dmaMode = v;
-	} else if (m->dmaMode & DMA_COUNT) {
+		return;
+	}
+	m->dmaBus = v;
+	if (m->dmaMode & DMA_COUNT) {
 		m->dmaSectors = (uint8_t) v;
 		m->dmaBytes = 0;
 	} else if (!(m->dmaMode & DMA_HARD)) {
@@ -533,7 +538,7 @@ void stReset(struct St* st) {
 
 // --- Save states: a mark, the machine, its memory and the processor
 
-static char const mark[8] = "arqST\0\2";
+static char const mark[8] = "arqST\0\3";
 
 size_t stStateSize(const struct St* st) { return sizeof(mark) + sizeof(uint32_t) + sizeof(st->m) + st->ramSize + stCpuStateSize(); }
 
