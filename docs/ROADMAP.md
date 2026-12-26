@@ -83,9 +83,11 @@ every game of its kind starts and answers input.
 
 ## 6. The Atari ST
 
-- [ ] The ST: the Shifter, the MMU and GLUE, the 68901, the keyboard's processor, the YM2149 and the disk controller (the last
-  two are in Arqulators)
-- [ ] The STE: its blitter, DMA sound and scrolling
+- [x] The ST with floppy disks: the Shifter, the MMU and GLUE, the 68901, the YM2149 and the disk controller, and the keyboard
+  by its protocol
+- [ ] The keyboard's own processor, for the programs some games send it; the YM2149's finer envelope steps
+- [ ] The Mega ST's blitter and hard disks
+- [ ] The STE: DMA sound and scrolling
 
 ## 7. The Sharp X68000
 

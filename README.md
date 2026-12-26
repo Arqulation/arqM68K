@@ -1,10 +1,9 @@
 # arqM68K
 
-An emulator of the Commodore Amiga, for ARM and x86 handhelds and desktops: a libretro core and a standalone
-app. One core for every Amiga, with the machine as a setting. Other computers with a 68000 are to follow: the Atari ST
-and the Sharp X68000. The Amiga 500, 500+, 600, 1200, 3000 and
+An emulator of the Commodore Amiga and the Atari ST, for ARM and x86 handhelds and desktops: a libretro core and a
+standalone app. One core for every Amiga, with the machine as a setting. The Sharp X68000 is to follow. The Amiga 500, 500+, 600, 1200, 3000 and
 4000/030 run games from floppy disks (.adf, .ipf), the 600, 1200, 3000 and 4000 hard-disk games (.lha), and the CDTV
-and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds).
+and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST, which is new here, runs games from floppy disks (.ipf, .st).
 
 ## System ROMs
 
@@ -14,6 +13,14 @@ for the 500+'s 2.04, `kick37350.A600` for the 600's 2.05, `kick40068.A1200` for 
 `kick40068.A4000` for the 4000's, and `kick40068.A3000` for the 3000's.
 The CD32 has two: `kick40060.CD32` and its extended ROM, `kick40060.CD32.ext`. So has the CDTV:
 `kick34005.A500`, the Amiga 500's, and `kick34005.CDTV`.
+
+The Atari ST needs its TOS: version 1.00, 1.02 or 1.04, known by its contents too. 1.02 suits the most games.
+
+## The Atari ST
+
+A disk that says it's an Atari ST's starts one by itself. Many games start from their disk; the others open on the ST's
+desktop, as on the real one: double-click the disk, then the game's program. The core options have the memory, the
+TOS version and the monitor. There's no STE, blitter or hard disk yet.
 
 ## Hard-disk games
 
@@ -52,6 +59,7 @@ This makes `arq_m68k_libretro.so`. `-DARQ_M68K_APP=ON` builds the app too.
 ## Testing
 
 - `amirun` runs the machine without a screen and prints checksums (`tests/amirun.c` lists what it can do).
+- `strun` does the same with the Atari ST.
 - `amitest` checks the machine on a small program made in the test.
 - `coretest` drives the libretro core and checks that save states replay exactly.
 

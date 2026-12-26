@@ -11,19 +11,20 @@ set(APP_VERSION 0.1)
 set(APP_BUILD_OPTION ARQ_M68K_APP)
 set(APP_BUILD_TARGET arq_m68k-app)
 # For the desktop: what it is, and the files it opens.
-set(APP_COMMENT "Amiga emulator")
+set(APP_COMMENT "Amiga and Atari ST emulator")
 set(APP_MIME application/zip)
 # The console's screen: the window is a multiple of it before a game says its own.
 set(APP_WINDOW 376 288)
 # The game list's files (archives too), and what's looked for inside an archive.
-set(APP_EXTENSIONS adf ipf cue chd ccd iso mds zip 7z)
-set(APP_ARCHIVED adf ipf)
+set(APP_EXTENSIONS adf ipf st cue chd ccd iso mds zip 7z)
+set(APP_ARCHIVED adf ipf st)
 # The systems: each one's key (its folder setting is <key>_folder), name, and the folder names it's
 # found by in the Games folder (its key and these, any case).
-set(APP_SYSTEMS amiga cdtv cd32)
+set(APP_SYSTEMS amiga cdtv cd32 atarist)
 set(APP_SYSTEM_amiga "Amiga" amiga500 "commodore amiga" "commodore - amiga")
 set(APP_SYSTEM_cdtv "Amiga CDTV" amigacdtv "commodore amiga cdtv" "commodore - amiga cdtv")
 set(APP_SYSTEM_cd32 "Amiga CD32" amigacd32 "commodore amiga cd32" "commodore - amiga cd32")
+set(APP_SYSTEM_atarist "Atari ST" atari-st "atari - st")
 # The keyboard's default keys, as SDL names them (NONE for none), in libretro's order: B, Y, Select,
 # Start, Up, Down, Left, Right, A, X, L, R, L2, R2, L3, R3. The keyboard is the Amiga's own.
 # APP_BUTTON_NAMES names them in the menus, and APP_BUTTON_ORDER lists them by libretro's numbers.
