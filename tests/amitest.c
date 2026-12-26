@@ -1002,6 +1002,70 @@ static void aga(void) {
 
 // The battery clock: a register every four bytes, on the low half of the bus
 static int battery(int n) { return amiRead(&ami, 0xDC0000 + 4 * (uint32_t) n, 0, 1) & 15; }
+// The A4000: a program in its memory's processor, its registers and its disk
+static void bigBox(void) {
+	static const uint16_t program[] = {
+		0, 0x2000, 0x00F8, 0x0010, 0, 0, 0, 0,
+		0x203C, 0x0000, 0x3F1F, 0x4E7B, 0x0002, 0x4E7A, 0x1002,   // MOVE.L #$3F1F,D0; MOVEC D0,CACR; MOVEC CACR,D1
+		0x203C, 0x0000, 0x3111, 0x4E7B, 0x0002,                   // MOVE.L #$3111,D0; MOVEC D0,CACR
+		0x41F9, 0x07C0, 0x0000, 0x20BC, 0x1234, 0x5678, 0x2410,   // LEA $7C00000,A0; MOVE.L #$12345678,(A0); MOVE.L (A0),D2
+		0x117C, 0x00AB, 0x0001, 0x2610, 0x7800, 0x1828, 0x0003,   // MOVE.B #$AB,1(A0); MOVE.L (A0),D3; MOVEQ #0,D4; MOVE.B 3(A0),D4
+		0xF010, 0x4000, 0xF028, 0x4200, 0x0004, 0x2A28, 0x0004,   // PMOVE (A0),TC; PMOVE TC,4(A0); MOVE.L 4(A0),D5
+		0xF010, 0x0C00, 0xF028, 0x0E00, 0x0008, 0x2C28, 0x0008,   // PMOVE (A0),TT1; PMOVE TT1,8(A0); MOVE.L 8(A0),D6
+		0xF000, 0x2400, 0x2E39, 0x0700, 0x0000,                   // PFLUSHA; MOVE.L $7000000,D7, where there's none
+		0x48F8, 0x00FF, 0x1000, 0x60FE,                           // MOVEM.L D0-D7,$1000; BRA.S *
+	};
+	static const uint32_t want[] = { 0x3111, 0x3313, 0x12345678, 0x12AB5678, 0x78, 0x12AB5678, 0x12AB5678, 0xFFFFFFFF };
+	static uint8_t kept[AMI_ROM_SIZE], sectors[64 * 512];
+	enum AmiModel const model = ami.model;
+	uint32_t const fast = ami.fastSize;
+	memcpy(kept, ami.rom, sizeof(kept));
+	for (unsigned i = 0; i < sizeof(program) / sizeof(*program); i++) {
+		ami.rom[i * 2] = (uint8_t) (program[i] >> 8), ami.rom[i * 2 + 1] = (uint8_t) program[i];
+	}
+	ami.model = AMI_A4000;
+	ami.fastSize = 4 << 20;
+	amiHard(&ami, sectors, 64, NULL, 5);
+	amiPower(&ami);
+	frames(1);
+	for (int i = 0; i < 8; i++) {
+		const uint8_t* const p = ami.chip + 0x1000 + 4 * i;
+		char what[40];
+		snprintf(what, sizeof(what), "the 68EC030's D%d", i);
+		check(what, (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16 | (uint32_t) p[2] << 8 | p[3], want[i]);
+	}
+	check("switched on", amiRead(&ami, 0xDE0002, 1, 0) >> 15, 1);
+	amiWrite(&ami, 0xDE0002, 0, 1, 0);
+	check("and that seen", amiRead(&ami, 0xDE0002, 1, 0) >> 15, 0);
+	check("Ramsey's number", amiRead(&ami, 0xDE0042, 0, 1) & 0xFF, 0x0F);
+	check("no disk's interrupt", amiRead(&ami, 0xDD3020, 1, 1) >> 15, 0);
+	amiWrite(&ami, 0xDD203E, 0xEC00, 1, 0);
+	frames(1);
+	check("the disk's interrupt", amiRead(&ami, 0xDD3020, 1, 1) >> 15, 1);
+	uint8_t* const state = malloc(amiStateSize(&ami));
+	amiSaveState(&ami, state);
+	amiRead(&ami, 0xDD203E, 1, 0);
+	check("gone with its status read", amiRead(&ami, 0xDD3020, 1, 1) >> 15, 0);
+	amiWrite(&ami, 0xDE0003 & ~1u, 0x12, 0, 1);
+	ami.fast[7] = 1;
+	check("a state of it", amiLoadState(&ami, state, amiStateSize(&ami)), 1);
+	check("has the interrupt", amiRead(&ami, 0xDD3020, 1, 1) >> 15, 1);
+	check("and Ramsey and the memory", ami.big.ramsey | (ami.fast[7] ^ 0x78), 0);
+	uint8_t* const second = malloc(amiStateSize(&ami));
+	amiLoadState(&ami, state, amiStateSize(&ami));
+	amiSaveState(&ami, second);
+	size_t const head = amiStateSize(&ami) - sizeof(ami.kept) - sizeof(ami.big) - ami.fastSize - sizeof(ami.chip) - amiCpuStateSize();
+	check("and all of its processor", memcmp(state + head, second + head, amiCpuStateSize()), 0);
+	free(second);
+	free(state);
+	amiHard(&ami, NULL, 0, NULL, 0);
+	memcpy(ami.rom, kept, sizeof(kept));
+	ami.model = model;
+	ami.fastSize = fast;
+	amiPower(&ami);
+	frames(1);
+}
+
 static void batteryClock(void) {
 	ami.startTime = INT64_C(9854) * 86400 + 86399;   // the last second of 2026-12-24
 	ami.model = AMI_A500PLUS;
@@ -1488,6 +1552,7 @@ int main(void) {
 	serial();
 	ecs();
 	aga();
+	bigBox();
 	cd32();
 	cdtv();
 	batteryClock();
