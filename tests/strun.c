@@ -5,7 +5,7 @@
 // strun tos frames [disk [disk]]: runs the ST without a screen, and says what it came to. From the environment: MONO=1, RAM=<KB>, MODEL=1 (Mega ST) or 2 (STE),
 // PICTURE=<file>.ppm at the end, KEYS="frame:scancode ..." (each held for four frames), STICK="frame:value ...", CLICK="frame ...", MOUSE="frame:x+100y ..." (each a frame's move, eight times; x and y from -49 to 49),
 // STATES=1 (saves, runs on, loads and runs again: the same picture and sound?), TRACE=1 (each fifty frames),
-// THUMBS=<file> with SHOTS, WAV=<file>, and PEEK=<address in hex>, 16 bytes at the end
+// SWAP=<frame> (the second disk goes in the first drive then), THUMBS=<file> with SHOTS, WAV=<file>, and PEEK=<address in hex>, 16 bytes at the end
 #include "disk.h"
 #include "st/st.h"
 
@@ -102,6 +102,7 @@ int main(int argc, char** argv) {
 	st.model = getenv("MODEL") ? (enum StModel) (atoi(getenv("MODEL")) % 3) : ST_ST;
 	st.ramSize = (uint32_t) (getenv("RAM") ? atoi(getenv("RAM")) : 1024) << 10;
 	stPower(&st);
+	struct ArqDisk* later = NULL;
 	for (int i = 3; i < argc && i < 5; i++) {
 		uint8_t* const data = load(argv[i], &size);
 		size_t unpacked = 0;
@@ -112,7 +113,11 @@ int main(int argc, char** argv) {
 			printf("not a disk: %s\n", argv[i]);
 			return 1;
 		}
-		stInsert(&st, i - 3, disk, false);
+		if (i == 4 && getenv("SWAP")) {
+			later = disk;
+		} else {
+			stInsert(&st, i - 3, disk, false);
+		}
 	}
 	if (getenv("START")) {
 		char name[13] = "";
@@ -124,6 +129,10 @@ int main(int argc, char** argv) {
 	struct timespec a, b;
 	clock_gettime(CLOCK_MONOTONIC, &a);
 	for (int n = 0; n < frames; n++) {
+		if (later && n == atoi(getenv("SWAP"))) {
+			stInsert(&st, 0, later, false);
+			later = NULL;
+		}
 		frame(n);
 		if (getenv("THUMBS") && at("SHOTS", n, 1)) {
 			thumb();
