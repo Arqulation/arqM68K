@@ -86,8 +86,9 @@ every game of its kind starts and answers input.
 - [x] The ST with floppy disks: the Shifter, the MMU and GLUE, the 68901, the YM2149 and the disk controller, and the keyboard
   by its protocol
 - [ ] The keyboard's own processor, for the programs some games send it; the YM2149's finer envelope steps
-- [ ] The Mega ST's blitter and hard disks
-- [ ] The STE: DMA sound and scrolling
+- [x] The Mega ST: its blitter and clock
+- [x] The STE: 4,096 colours, scrolling, wider lines, sampled sound and its volumes. Left: bass and treble, the extra controller ports
+- [ ] Hard disks
 
 ## 7. The Sharp X68000
 

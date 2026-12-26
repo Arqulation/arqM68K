@@ -1,6 +1,6 @@
 display_name = "Commodore - Amiga / Atari - ST (arqM68K)"
 authors = "Magnominus"
-supported_extensions = "adf|ipf|st|m3u|lha|cue|chd|ccd|iso|mds"
+supported_extensions = "adf|ipf|st|msa|m3u|lha|cue|chd|ccd|iso|mds"
 corename = "arqM68K"
 manufacturer = "Commodore / Atari"
 categories = "Emulator"

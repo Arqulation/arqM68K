@@ -74,10 +74,15 @@ static int suits(const uint8_t* d, size_t size, int wanted, bool ntsc) {
 	}
 	int const version = d[2] << 8 | d[3], country = d[0x1D] >> 1;
 	uint32_t const at = (uint32_t) d[8] << 24 | (uint32_t) d[9] << 16 | (uint32_t) d[10] << 8 | d[11];
-	if (at != (size == 192 << 10 ? 0xFC0000u : 0xE00000u) || version > 0x104 || (wanted && version != wanted)) {
+	if (at != (size == 192 << 10 ? 0xFC0000u : 0xE00000u) || version > 0x206 || (wanted && version != wanted)) {
 		return 0;
 	}
-	int const age = version == 0x102 ? 40 : version == 0x104 ? 30 : version == 0x100 ? 20 : 10;
+	// The STE's own are 1.06 and 1.62, and 2.05 and 2.06 are for any
+	bool const later = version >= 0x200, its = version == 0x106 || version == 0x162;
+	if (!later && its != (st.model == ST_STE)) {
+		return 0;
+	}
+	int const age = version == 0x102 || version == 0x162 ? 40 : version == 0x104 ? 30 : version == 0x206 ? 25 : version == 0x100 ? 20 : 10;
 	// English first: 0 is the United States' and 3 the United Kingdom's; the header's lowest bit is PAL
 	return 100 + age * 5 + (country == 0 || country == 3 ? 50 : 0) + (!(d[0x1D] & 1) == ntsc ? 25 : 0);
 }
@@ -121,14 +126,22 @@ static bool findTos(retro_environment_t environ, retro_log_printf_t log) {
 	char path[4096] = "", inner[4096];
 	int best = 0;
 	snprintf(inner, sizeof(inner), "%s/st-tos", folder);
-	if (game[0] && (!wanted || wanted == STARTS)) {
+	if (game[0] && st.model != ST_STE && (!wanted || wanted == STARTS)) {
 		look(folder, STARTS, ntsc, &best, path, sizeof(path));
 		look(inner, STARTS, ntsc, &best, path, sizeof(path));
 	}
 	if (!best) {
-		game[0] = 0;
+		if (st.model != ST_STE && wanted < 0x200) {
+			game[0] = 0;
+		}
 		look(folder, wanted, ntsc, &best, path, sizeof(path));
 		look(inner, wanted, ntsc, &best, path, sizeof(path));
+	}
+	if (!best && wanted) {
+		// (The version asked for isn't there, or isn't one for this model: whichever is)
+		game[0] = st.model == ST_STE ? game[0] : 0;
+		look(folder, 0, ntsc, &best, path, sizeof(path));
+		look(inner, 0, ntsc, &best, path, sizeof(path));
 	}
 	size_t size = 0;
 	uint8_t* const data = best ? arqReadFile(path, &size) : NULL;
@@ -143,6 +156,7 @@ static bool findTos(retro_environment_t environ, retro_log_printf_t log) {
 // --- The machine
 
 static void readSetup(retro_environment_t environ) {
+	st.model = optionIs(environ, "arq_m68k_st_model", "ste") ? ST_STE : optionIs(environ, "arq_m68k_st_model", "megast") ? ST_MEGA : ST_ST;
 	const char* const ram = optionValue(environ, "arq_m68k_st_memory");
 	int const kb = ram ? atoi(ram) : 0;
 	st.ramSize = (uint32_t) (kb == 512 || kb == 2048 || kb == 4096 ? kb : 1024) << 10;
@@ -150,11 +164,11 @@ static void readSetup(retro_environment_t environ) {
 }
 
 bool atariStart(retro_environment_t environ, retro_log_printf_t log, int64_t time) {
+	readSetup(environ);
 	if (!findTos(environ, log)) {
-		arqLoadError(environ, log, "arqM68K", "the Atari ST's TOS (tos102uk.img, say) isn't in the system folder");
+		arqLoadError(environ, log, "arqM68K", "the Atari ST's TOS (tos102uk.img, say; the STE's is tos162uk.img) isn't in the system folder");
 		return false;
 	}
-	readSetup(environ);
 	st.disks[0] = st.disks[1] = NULL;
 	st.startTime = time;
 	stPower(&st);
@@ -178,6 +192,16 @@ void atariInsert(unsigned drive, struct ArqDisk* disk) {
 	}
 }
 unsigned atariDrives(retro_environment_t environ) { return optionIs(environ, "arq_m68k_drives", "1") ? 1 : 2; }
+
+static struct ArqDisk* openDisk(const uint8_t* data, size_t size, const char* name) {
+	(void) name;
+	size_t unpacked = 0;
+	uint8_t* const sectors = stMsaUnpack(data, size, &unpacked);
+	struct ArqDisk* const disk = sectors ? arqDiskOpen(sectors, unpacked) : arqDiskOpen(data, size);
+	free(sectors);
+	return disk;
+}
+const struct DisksKind atariDisks = { openDisk, arqDiskClose, arqDiskChanged, arqDiskChangesSize, arqDiskChangesMost, arqDiskChangesSave, arqDiskChangesLoad };
 
 // Two sides of 80 tracks of nine sectors, with its two tables of what's free and an empty directory
 const uint8_t* atariBlank(size_t* size) {

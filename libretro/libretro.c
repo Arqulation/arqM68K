@@ -38,7 +38,7 @@ enum { BLANK_SIZE = 1760 * 512 };
 static bool loaded;
 static uint32_t shown[AMI_WIDTH * AMI_HEIGHT];   // the picture with the keyboard over it
 
-#define DISK_EXTENSIONS "adf|ipf|st"
+#define DISK_EXTENSIONS "adf|ipf|st|msa"
 #define GAME_FILES DISK_EXTENSIONS "|m3u|lha|" CD_IMAGES
 
 // --- The options
@@ -85,10 +85,14 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"The 512 KB most A500s had added, which later games need. Some early games only start without it. The other "
 		"machines go without. Applies on Restart.",
 		NULL, "system", SWITCH_VALUES, "enabled" },
+	{ "arq_m68k_st_model", "ST: Model", NULL,
+		"The ST, which nearly all games were made for; the Mega ST, which has a blitter as well; or the STE, with more colours, scrolling "
+		"and sampled sound for the few games that use them. The STE needs TOS 1.06, 1.62 or 2.06. Applies when a game is loaded.",
+		NULL, "system", { { "st", "ST" }, { "megast", "Mega ST" }, { "ste", "STE" }, { NULL, NULL } }, "st" },
 	{ "arq_m68k_tos", "ST: TOS Version", NULL,
-		"The Atari ST's system, from the files in the system folder. Auto: 1.02 if it's there, which most games were made with, or another. "
+		"The Atari ST's system, from the files in the system folder. Auto: 1.02 if it's there, which most games were made with, or another; 1.62 for the STE. "
 		"Some early games need 1.00. Applies when a game is loaded.",
-		NULL, "system", { { "auto", "Auto" }, { "1.00", "1.00" }, { "1.02", "1.02" }, { "1.04", "1.04" }, { NULL, NULL } }, "auto" },
+		NULL, "system", { { "auto", "Auto" }, { "1.00", "1.00" }, { "1.02", "1.02" }, { "1.04", "1.04" }, { "1.06", "1.06 (STE)" }, { "1.62", "1.62 (STE)" }, { "2.06", "2.06" }, { NULL, NULL } }, "auto" },
 	{ "arq_m68k_st_start", "ST: Start the Game", NULL,
 		"Many ST disks only open on the desktop, for their program to be double-clicked. On, it's started for you, with TOS 1.04 if that's in "
 		"the system folder. Turn it off for a disk that then goes wrong. Applies when a game is loaded.",
@@ -596,7 +600,7 @@ static bool isAtari(const struct retro_game_info* game) {
 	if (!game || !game->path || arqHasExtension(game->path, "lha") || cdsIs(game->path)) {
 		return asked && !game;
 	}
-	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putLooked };
+	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putLooked, .kind = &atariDisks };
 	bool atari = false;
 	looked = NULL;
 	if (disksOpen(environ_cb, logger, game, &how) && looked) {
@@ -617,7 +621,7 @@ static bool loadAtari(const struct retro_game_info* game) {
 	}
 	size_t blankSize;
 	const uint8_t* const blank = atariBlank(&blankSize);
-	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putAtari,
+	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putAtari, .kind = &atariDisks,
 		.blank = blank, .blankSize = blankSize, .more = atariDrives(environ_cb) - 1, .insertMore = putMoreAtari };
 	if (game && !disksOpen(environ_cb, logger, game, &how)) {
 		atariStop();

@@ -136,6 +136,10 @@ void stCpuRun(void) {
 		if (machine->m.clock >= machine->m.next) {
 			stEvents(machine);
 		}
+		if (__builtin_expect(stBlitBusy(machine), 0) && machine->m.clock >= machine->m.blitter.at) {
+			stBlitRun(machine);
+			continue;
+		}
 		if (cpu.r.halt || cpu.r.fault) {
 			m68kInstruction();
 		} else if (cpu.r.i < 6 && mfpAsks(&machine->m.mfp)) {

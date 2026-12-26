@@ -6,10 +6,12 @@
 
 // The Atari ST: a 68000 at 8 MHz, the MMU and GLUE that share its memory with the Shifter's picture, a 68901, a YM2149, a WD1772
 // behind a DMA chip, two 6850s and a keyboard with a processor of its own. From Atari's Engineering Hardware Specification of
-// 7 January 1986, the Intelligent Keyboard Protocol of 26 February 1985 and the chips' data sheets.
+// 7 January 1986, the Intelligent Keyboard Protocol of 26 February 1985 and the chips' data sheets. The Mega ST has a blitter and a
+// clock besides; the STE the blitter, 4,096 colours, scrolling and sampled sound (Atari's STE Developer Addendum of 1989).
 
 #include "ay8910.h"
 #include "mc68901.h"
+#include "rp5c01.h"
 #include "wd179x.h"
 
 #include <stdbool.h>
@@ -63,7 +65,31 @@ struct StStart {
 	struct StSector last;        // the program's first
 };
 
+struct StBlitter {
+	uint8_t r[64];               // its registers, as they're in memory
+	uint16_t wide;               // the words of a line
+	uint8_t within;              // a line's begun
+	uint32_t reads, words;       // the line's reads to come, and the last two words
+	uint64_t at;                 // when it has the bus again
+};
+
+// The STE's sampled sound, and the chip its volumes are in
+struct StSamples {
+	uint8_t control, mode;       // bits 0 and 1: on, for ever; bits 0 and 1 the rate, 7 one channel
+	uint32_t start, end, at, stop;   // what's asked for next, and what's playing
+	uint8_t fifo[8], count;      // the bytes read ahead
+	int8_t now[2];
+	uint8_t active;              // a frame's being read
+	uint8_t wait;                // steps until the next
+	uint16_t data, mask;         // the volume chip's wires
+	uint64_t sentAt;
+	uint8_t master, left, right, mix, bass, treble;
+};
+
+enum StModel { ST_ST, ST_MEGA, ST_STE };
+
 struct St {
+	enum StModel model;          // set before power
 	uint8_t rom[ST_ROM_MOST];
 	uint32_t romSize, romAt;
 	uint32_t ramSize;            // 512 KB, 1, 2 or 4 MB: set before power
@@ -88,6 +114,10 @@ struct St {
 		uint32_t counter;
 		uint16_t palette[16];
 		uint16_t words[4], drawing[4];
+		// The STE's: words more to each line, dots it begins in, and how; and the line's words when it does
+		uint8_t baseLow, wider, scroll, scrollEarly;
+		uint8_t scrolls, streamed;
+		uint16_t scrollAt, scrollStop, stream[128];
 		uint8_t fetched, drawn;  // words of the next sixteen clocks', and how many of this one's are out (16: none left)
 		uint64_t enableAt[2];    // when timer B hears of the enable's end and beginning, 0 for not
 		uint8_t top, sixty;
@@ -106,7 +136,11 @@ struct St {
 		struct Ay8910 psg;
 		uint64_t soundAt, soundPhase;
 		uint32_t soundSum, soundSteps;
-		int32_t soundLow;
+		int32_t soundLow, sampleSum[2];
+		struct StBlitter blitter;
+		struct StSamples samples;
+		struct Rp5c01 calendar;
+		uint64_t calendarAt;
 		struct StAcia acia[2];   // the keyboard's and MIDI's
 		struct StKeyboard keyboard;
 	} m;
@@ -150,6 +184,15 @@ uint64_t stKeyboardRun(struct St* st);       // and when it next does something
 void stArrives(struct St* st, int which, uint8_t v);
 void stSyncMfp(struct St* st);
 void stResetPin(struct St* st);
+uint16_t stDmaRead(struct St* st, uint32_t address);   // the blitter's: nothing answers with a bus error
+void stDmaWrite(struct St* st, uint32_t address, uint16_t v);
+// An .msa image's sectors, as an .st has them, for the caller to free; NULL for anything else
+uint8_t* stMsaUnpack(const uint8_t* data, size_t size, size_t* outSize);
+uint8_t stBlitGet(const struct St* st, unsigned reg);
+void stBlitPut(struct St* st, unsigned reg, uint8_t v);
+bool stBlitBusy(const struct St* st);
+void stBlitRun(struct St* st);
+void stBlitChanged(struct St* st);
 void stEvents(struct St* st);                // brings everything to the clock, and sets m.next
 uint32_t stRamAt(const struct St* st, uint32_t address);   // its place in ram, or UINT32_MAX with none there
 uint16_t stIoRead(struct St* st, uint32_t address, bool upper, bool lower);

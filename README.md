@@ -3,7 +3,7 @@
 An emulator of the Commodore Amiga and the Atari ST, for ARM and x86 handhelds and desktops: a libretro core and a
 standalone app. One core for every Amiga, with the machine as a setting. The Sharp X68000 is to follow. The Amiga 500, 500+, 600, 1200, 3000 and
 4000/030 run games from floppy disks (.adf, .ipf), the 600, 1200, 3000 and 4000 hard-disk games (.lha), and the CDTV
-and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST, which is new here, runs games from floppy disks (.ipf, .st).
+and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST, which is new here, runs games from floppy disks (.ipf, .st, .msa).
 
 ## System ROMs
 
@@ -14,13 +14,17 @@ for the 500+'s 2.04, `kick37350.A600` for the 600's 2.05, `kick40068.A1200` for 
 The CD32 has two: `kick40060.CD32` and its extended ROM, `kick40060.CD32.ext`. So has the CDTV:
 `kick34005.A500`, the Amiga 500's, and `kick34005.CDTV`.
 
-The Atari ST needs its TOS: version 1.00, 1.02 or 1.04, known by its contents too. 1.02 suits the most games.
+The Atari ST needs its TOS: version 1.00, 1.02 or 1.04, known by its contents too. 1.02 suits the most games. The STE
+needs its own, 1.06 or 1.62, or 2.06, which any of them can have.
 
 ## The Atari ST
 
 A disk that says it's an Atari ST's starts one by itself. Many games start from their disk; the others open on the ST's
 desktop, where the game's program has to be double-clicked. With TOS 1.04 in the system folder that's done for you
-(an option turns it off). The core options also have the memory, the TOS version and the monitor. There's no STE, blitter or hard disk yet.
+(an option turns it off). The core options also have the memory, the TOS version and the monitor.
+
+The model is an option too: the ST, the Mega ST with its blitter and clock, or the STE with its 4,096 colours, scrolling, blitter and
+sampled sound. Still missing are the STE's extra controller ports and its tone controls, and hard disks.
 
 ## Hard-disk games
 

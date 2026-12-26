@@ -2,10 +2,10 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
-// strun tos frames [disk [disk]]: runs the ST without a screen, and says what it came to. From the environment: MONO=1, RAM=<KB>,
-// PICTURE=<file>.ppm at the end, KEYS="frame:scancode ..." (each held for four frames), STICK="frame:value ...", CLICK="frame ...",
+// strun tos frames [disk [disk]]: runs the ST without a screen, and says what it came to. From the environment: MONO=1, RAM=<KB>, MODEL=1 (Mega ST) or 2 (STE),
+// PICTURE=<file>.ppm at the end, KEYS="frame:scancode ..." (each held for four frames), STICK="frame:value ...", CLICK="frame ...", MOUSE="frame:x+100y ..." (each a frame's move, eight times; x and y from -49 to 49),
 // STATES=1 (saves, runs on, loads and runs again: the same picture and sound?), TRACE=1 (each fifty frames),
-// and THUMBS=<file> with SHOTS
+// THUMBS=<file> with SHOTS, WAV=<file>, and PEEK=<address in hex>, 16 bytes at the end
 #include "disk.h"
 #include "st/st.h"
 
@@ -50,6 +50,7 @@ static long at(const char* name, int frame, int held) {
 }
 
 static uint32_t crcPicture, crcSound;
+static FILE* wave;               // (48 kHz, two channels of 16 bits, with no header)
 static int loudest;
 static void frame(int n) {
 	memset(&st.input, 0, sizeof(st.input));
@@ -57,11 +58,16 @@ static void frame(int n) {
 	st.input.keys[key >> 3 & 15] |= (uint8_t) (key ? 1 << (key & 7) : 0);
 	st.input.stick[1] = (uint8_t) at("STICK", n, 8);
 	st.input.left = at("CLICK", n, 4);
+	long const mouse = at("MOUSE", n, 8) + 5050, down = mouse / 100 - 50;
+	st.input.mouseX = (int) (mouse % 100 - 50), st.input.mouseY = (int) down;
 	stRunFrame(&st);
 	for (int y = 0; y < st.height; y++) {
 		crcPicture = (uint32_t) crc32(crcPicture, (const uint8_t*) (st.picture + y * ST_WIDTH), (unsigned) st.width * 4);
 	}
 	crcSound = (uint32_t) crc32(crcSound, (const uint8_t*) st.samples, (unsigned) st.soundFrames * 4);
+	if (wave) {
+		fwrite(st.samples, 4, (size_t) st.soundFrames, wave);
+	}
 	for (int i = 0; i < st.soundFrames * 2; i++) {
 		int const v = abs(st.samples[i]);
 		loudest = v > loudest ? v : loudest;
@@ -93,11 +99,15 @@ int main(int argc, char** argv) {
 		return 1;
 	}
 	st.mono = getenv("MONO") != NULL;
+	st.model = getenv("MODEL") ? (enum StModel) (atoi(getenv("MODEL")) % 3) : ST_ST;
 	st.ramSize = (uint32_t) (getenv("RAM") ? atoi(getenv("RAM")) : 1024) << 10;
 	stPower(&st);
 	for (int i = 3; i < argc && i < 5; i++) {
 		uint8_t* const data = load(argv[i], &size);
-		struct ArqDisk* const disk = arqDiskOpen(data, size);
+		size_t unpacked = 0;
+		uint8_t* const sectors = stMsaUnpack(data, size, &unpacked);
+		struct ArqDisk* const disk = sectors ? arqDiskOpen(sectors, unpacked) : arqDiskOpen(data, size);
+		free(sectors);
 		if (!disk) {
 			printf("not a disk: %s\n", argv[i]);
 			return 1;
@@ -110,6 +120,7 @@ int main(int argc, char** argv) {
 		printf("starts %d %s\n", finds && stStart(&st, getenv("START")), name);
 	}
 	int const frames = atoi(argv[2]);
+	wave = getenv("WAV") ? fopen(getenv("WAV"), "wb") : NULL;
 	struct timespec a, b;
 	clock_gettime(CLOCK_MONOTONIC, &a);
 	for (int n = 0; n < frames; n++) {
@@ -136,6 +147,24 @@ int main(int argc, char** argv) {
 		}
 	}
 	printf("strun %d frames, %.2f ms each, pc %06X, picture %08X, %d colours, sound %08X loudest %d\n", frames, ms, stCpuPc(), crcPicture, colors, crcSound, loudest);
+	if (wave) {
+		fclose(wave), wave = NULL;
+	}
+	if (getenv("PEEK")) {
+		uint32_t const from = (uint32_t) strtoul(getenv("PEEK"), NULL, 16);
+		printf("at %06X", from);
+		for (uint32_t i = 0; i < 16 && from + i < st.ramSize; i++) {
+			printf(" %02X", st.ram[from + i]);
+		}
+		printf("\n");
+	}
+	int blits = 0;
+	for (int i = 0; i < 64; i++) {
+		blits += st.m.blitter.r[i] != 0;
+	}
+	if (st.model != ST_ST) {
+		printf("blitter's registers in use %d\n", blits);
+	}
 	if (getenv("PICTURE")) {
 		FILE* const f = fopen(getenv("PICTURE"), "wb");
 		fprintf(f, "P6 %d %d 255\n", st.width, st.height);

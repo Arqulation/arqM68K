@@ -8,6 +8,7 @@
 
 #include "libretro.h"
 #include "disk.h"
+#include "disks.h"
 #include "osk.h"
 
 #include <stdbool.h>
@@ -31,6 +32,7 @@ bool atariStart(retro_environment_t environ, retro_log_printf_t log, int64_t tim
 void atariStop(void);
 void atariReset(void);
 void atariInsert(unsigned drive, struct ArqDisk* disk);
+extern const struct DisksKind atariDisks;   // floppy/disk.h's, and .msa
 const uint8_t* atariBlank(size_t* size);   // a formatted disk
 unsigned atariDrives(retro_environment_t environ);
 extern const struct OskPage atariPage;

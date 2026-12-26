@@ -34,6 +34,10 @@ uint32_t stRamAt(const struct St* st, uint32_t address) {
 	if (!has || at >= told) {
 		return UINT32_MAX;
 	}
+	if (st->model == ST_STE) {
+		// (The STE's lines are laid out otherwise: its own TOS finds a bank's size by where it begins again, at 256 or 512 KB)
+		return (second ? has0 : 0) + (at & (has - 1));
+	}
 	unsigned const wide = columns(told), real = columns(has);
 	uint32_t const mask = (1u << wide) - 1, seen = (1u << real) - 1;
 	uint32_t const column = at >> 1 & mask & seen, row = at >> (1 + wide) & mask & seen;
@@ -78,12 +82,16 @@ void stSyncMfp(struct St* st) {
 static void pins(struct St* st) {
 	struct StState* const m = &st->m;
 	bool const serial = (m->acia[0].status | m->acia[1].status) & ACIA_ASKS;
-	uint8_t const now = (uint8_t) (0x4F | (serial ? 0 : 0x10) | (wd179xIntrq(&m->fdc) ? 0 : 0x20) | (st->mono ? 0 : 0x80));
+	// (Without a blitter nothing's on its pin; the STE's samples turn the monitor's over while they play)
+	uint8_t const now = (uint8_t) (0x47 | (st->model == ST_ST || stBlitBusy(st) ? 8 : 0) | (serial ? 0 : 0x10) |
+		(wd179xIntrq(&m->fdc) ? 0 : 0x20) | (st->mono == m->samples.active ? 0x80 : 0));
 	if (now != m->mfp.pins) {
 		stSyncMfp(st);
 		mfpPins(&m->mfp, now);
 	}
 }
+
+void stBlitChanged(struct St* st) { pins(st); }
 
 // --- The 6850s
 
@@ -277,43 +285,261 @@ void stInsert(struct St* st, int drive, struct ArqDisk* disk, bool protect) {
 	wd179xChanged(&st->m.fdc);
 }
 
+// --- The STE's samples
+
+// A frame's reading begins or ends: timer A can count it, and the monitor's pin shows it
+static void sampling(struct St* st, bool on) {
+	struct StState* const m = &st->m;
+	if (m->samples.active != on) {
+		m->samples.active = on;
+		stSyncMfp(st);
+		mfpInput(&m->mfp, 0, on);
+		pins(st);
+	}
+}
+
+static void fillSamples(struct St* st) {
+	struct StSamples* const s = &st->m.samples;
+	while (s->control & 1 && s->count <= sizeof(s->fifo) - 2) {
+		s->fifo[s->count++] = ramGet(st, s->at);
+		s->fifo[s->count++] = ramGet(st, s->at + 1);
+		s->at = (s->at + 2) & 0x3FFFFE;
+		if (s->at == s->stop) {
+			sampling(st, false);
+			if (s->control & 2) {
+				s->at = s->start, s->stop = s->end;
+				sampling(st, true);
+			} else {
+				s->control = 0;
+			}
+		}
+	}
+}
+
+static unsigned samplePeriod(const struct StSamples* s) { return 5u << (3 - (s->mode & 3)); }   // of the sound's 32 clocks
+
+static void stepSamples(struct St* st) {
+	struct StSamples* const s = &st->m.samples;
+	if (s->wait > 1) {
+		s->wait--;
+		return;
+	}
+	s->wait = (uint8_t) samplePeriod(s);
+	unsigned const takes = s->mode & 0x80 ? 1 : 2;
+	if (s->count >= takes) {
+		s->now[0] = (int8_t) s->fifo[0], s->now[1] = (int8_t) s->fifo[takes - 1];
+		s->count = (uint8_t) (s->count - takes);
+		memmove(s->fifo, s->fifo + takes, s->count);
+	} else {
+		s->now[0] = s->now[1] = 0;
+	}
+	fillSamples(st);
+}
+
+static void controlSamples(struct St* st, uint8_t v) {
+	struct StSamples* const s = &st->m.samples;
+	bool const was = s->control & 1;
+	s->control = v & 3;
+	if (!was && v & 1) {
+		s->at = s->start, s->stop = s->end;
+		s->count = 0;
+		s->wait = (uint8_t) samplePeriod(s);
+		sampling(st, true);
+		fillSamples(st);
+	} else if (was && !(v & 1)) {
+		s->count = 0;
+		sampling(st, false);
+	}
+	st->m.next = st->m.clock;
+}
+
+// When the frame's last word may be read
+static uint64_t samplesNext(const struct St* st) {
+	const struct StSamples* const s = &st->m.samples;
+	if (!(s->control & 1)) {
+		return UINT64_MAX;
+	}
+	uint64_t const words = ((s->stop - s->at) & 0x3FFFFE) >> 1, each = 32u * samplePeriod(s) * (s->mode & 0x80 ? 2 : 1);
+	return st->m.soundAt + (words > 1 ? (words - 1) * each : 0) + 32;
+}
+
+// The volume chip hears the bits its mask lets through, the highest first: two for its address, three for what, six for how much
+enum { WIRE_CLOCKS = 8 };
+static void tellVolume(struct St* st) {
+	struct StSamples* const s = &st->m.samples;
+	unsigned v = 0, bits = 0;
+	for (int i = 15; i >= 0; i--) {
+		if (s->mask >> i & 1) {
+			v = v << 1 | (s->data >> i & 1);
+			bits++;
+		}
+	}
+	if (bits < 11 || (v >> 9 & 3) != 2) {
+		return;
+	}
+	uint8_t const n = v & 63;
+	switch (v >> 6 & 7) {
+	case 0: s->mix = n & 3; break;
+	case 1: s->bass = (n & 15) > 12 ? 12 : n & 15; break;
+	case 2: s->treble = (n & 15) > 12 ? 12 : n & 15; break;
+	case 3: s->master = n > 40 ? 40 : n; break;
+	case 4: s->right = (n & 31) > 20 ? 20 : n & 31; break;
+	case 5: s->left = (n & 31) > 20 ? 20 : n & 31; break;
+	default: break;
+	}
+}
+
+// While it's sent the mask goes round, and is back as it was at the end; the data goes out, and leaves nothing: the STE's own TOS waits for that
+static unsigned sent(const struct St* st) {
+	uint64_t const past = (st->m.clock - st->m.samples.sentAt) / WIRE_CLOCKS;
+	return past < 16 ? (unsigned) past : 16;
+}
+static uint16_t wireData(const struct St* st) { return st->m.samples.sentAt ? (uint16_t) ((uint32_t) st->m.samples.data << sent(st)) : st->m.samples.data; }
+static uint16_t wireMask(const struct St* st) {
+	unsigned const n = st->m.samples.sentAt ? sent(st) & 15 : 0;
+	uint32_t const v = st->m.samples.mask;
+	return (uint16_t) (v << n | v >> (16 - n));
+}
+static bool sending(const struct St* st) { return st->m.samples.sentAt && st->m.clock - st->m.samples.sentAt < 16 * WIRE_CLOCKS; }
+
+static uint8_t sampleGet(struct St* st, uint32_t a) {
+	const struct StSamples* const s = &st->m.samples;
+	stSoundRun(st);
+	switch (a & 63) {
+	case 0x01: return s->control;
+	case 0x03: case 0x05: case 0x07: return (uint8_t) (s->start >> (7 - (a & 63)) * 4);
+	case 0x09: case 0x0B: case 0x0D: return (uint8_t) (s->at >> (13 - (a & 63)) * 4);
+	case 0x0F: case 0x11: case 0x13: return (uint8_t) (s->end >> (19 - (a & 63)) * 4);
+	case 0x20: return 0;
+	case 0x21: return s->mode;
+	case 0x22: return (uint8_t) (wireData(st) >> 8);
+	case 0x23: return (uint8_t) wireData(st);
+	case 0x24: return (uint8_t) (wireMask(st) >> 8);
+	case 0x25: return (uint8_t) wireMask(st);
+	default: return 0xFF;
+	}
+}
+
+static uint32_t withByte(uint32_t old, uint8_t v, unsigned shift) { return ((old & ~(0xFFu << shift)) | (uint32_t) v << shift) & 0x3FFFFE; }
+
+static void samplePut(struct St* st, uint32_t a, uint8_t v) {
+	struct StSamples* const s = &st->m.samples;
+	unsigned const reg = a & 63;
+	stSoundRun(st);
+	switch (reg) {
+	case 0x01: controlSamples(st, v); break;
+	case 0x03: case 0x05: case 0x07: s->start = withByte(s->start, v, (7 - reg) * 4); break;
+	case 0x0F: case 0x11: case 0x13: s->end = withByte(s->end, v, (19 - reg) * 4); break;
+	case 0x21: s->mode = v & 0x83, st->m.next = st->m.clock; break;
+	default: break;
+	}
+}
+
+static void wirePut(struct St* st, uint32_t a, uint16_t v, bool upper, bool lower) {
+	struct StSamples* const s = &st->m.samples;
+	uint16_t* const to = a & 4 ? &s->mask : &s->data;
+	if (sending(st)) {
+		return;
+	}
+	stSoundRun(st);
+	*to = (uint16_t) ((*to & ~((upper ? 0xFF00 : 0) | (lower ? 0xFF : 0))) | (v & ((upper ? 0xFF00 : 0) | (lower ? 0xFF : 0))));
+	if (!(a & 4)) {
+		s->sentAt = st->m.clock;
+		tellVolume(st);
+	}
+}
+
 // --- The sound
 
-// A level is 3 dB under the next; three voices at the most fill two thirds of the range
-static int32_t const levels[16] = { 0, 56, 79, 112, 158, 224, 316, 447, 632, 894, 1265, 1789, 2530, 3578, 5060, 7156 };
+// A level is 3 dB under the next, and the envelope's have one between each two (a fixed level n is its 2n + 1); three voices at the
+// most fill two thirds of the range
+static int32_t const levels[32] = { 0, 0, 47, 56, 66, 79, 94, 112, 133, 158, 188, 224, 266, 316, 376, 447, 532, 632, 752, 894, 1064, 1265, 1504, 1789, 2127, 2530,
+	3009, 3578, 4255, 5060, 6017, 7156 };
+
+// The YM2149's envelope has 32 steps where the AY-3-8910's has 16, at twice their rate: the shared chip's half steps
+static unsigned envelope(const struct Ay8910* p) {
+	return (p->envelopeStep * 2u + (p->envelopeHolding ? 0 : !p->envelopeHalf)) ^ (p->envelopeAttack ? 31 : 0);
+}
+
+// So many steps of 2 dB down, in 65536ths
+static int32_t quieter(int steps) {
+	int64_t v = 65536;
+	for (int i = 0; i < steps; i++) {
+		v = v * 52057 >> 16;
+	}
+	return (int32_t) v;
+}
+
+static int16_t clipped(int64_t v) { return (int16_t) (v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
+
+enum { SAMPLE_LEVEL = 80 };     // a sample's steps: at its loudest nearly half of the range
 
 void stSoundRun(struct St* st) {
 	struct StState* const m = &st->m;
+	bool const ste = st->model == ST_STE;
+	int64_t gain[2] = { 0, 0 };
 	while (m->soundAt + 32 <= m->clock) {
 		uint8_t level[3];
 		m->soundAt += 32;
 		psgStep(&m->psg, level);
-		m->soundSum += (uint32_t) (levels[level[0] & 15] + levels[level[1] & 15] + levels[level[2] & 15]);
+		for (int i = 0; i < 3; i++) {
+			m->soundSum += (uint32_t) (!level[i] ? 0 : levels[m->psg.regs[8 + i] & 16 ? envelope(&m->psg) : (level[i] & 15) * 2u + 1]);
+		}
 		m->soundSteps++;
+		if (ste) {
+			stepSamples(st);
+			m->sampleSum[0] += m->samples.now[0];
+			m->sampleSum[1] += m->samples.now[1];
+		}
 		m->soundPhase += 32ull * ST_SOUND_HZ;
 		if (m->soundPhase >= ST_HZ) {
 			m->soundPhase -= ST_HZ;
-			int32_t const v = (int32_t) (m->soundSum / m->soundSteps);
+			int32_t const v = (int32_t) (m->soundSum / m->soundSteps), steps = (int32_t) m->soundSteps;
 			m->soundSum = m->soundSteps = 0;
 			m->soundLow += ((v << 8) - m->soundLow) >> 10;   // (the output's capacitor, about 7 Hz)
 			int16_t const s = (int16_t) (v - (m->soundLow >> 8));
 			if (st->soundFrames < ST_SOUND_MOST) {
-				st->samples[st->soundFrames * 2] = st->samples[st->soundFrames * 2 + 1] = s;
-				st->soundFrames++;
+				int16_t* const out = st->samples + st->soundFrames++ * 2;
+				out[0] = out[1] = s;
+				if (ste) {
+					const struct StSamples* const c = &m->samples;
+					if (!gain[0] && !gain[1]) {
+						gain[0] = quieter(40 - c->master + 20 - c->left), gain[1] = quieter(40 - c->master + 20 - c->right);
+					}
+					int32_t const psg = c->mix == 1 ? s : c->mix ? 0 : s / 4;
+					out[0] = clipped((psg + (int64_t) m->sampleSum[0] * SAMPLE_LEVEL / steps) * gain[0] >> 16);
+					out[1] = clipped((psg + (int64_t) m->sampleSum[1] * SAMPLE_LEVEL / steps) * gain[1] >> 16);
+				}
 			}
+			m->sampleSum[0] = m->sampleSum[1] = 0;
 		}
 	}
 }
 
 // --- The registers
 
-static bool nothingAt(uint32_t a) {
+static bool nothingAt(const struct St* st, uint32_t a) {
+	if ((st->model != ST_ST && a >= 0xFF8A00 && a < 0xFF8A40) ||
+			(st->model == ST_STE && ((a >= 0xFF8900 && a < 0xFF8940) || (a >= 0xFF9200 && a < 0xFF9240)))) {
+		return false;
+	}
 	return !(a < 0xFF8010 || (a >= 0xFF8200 && a < 0xFF8210) || (a >= 0xFF8240 && a < 0xFF8280) || (a >= 0xFF8600 && a < 0xFF8610)
 		|| (a >= 0xFF8800 && a < 0xFF8900) || (a >= 0xFFFA00 && a < 0xFFFA40) || (a >= 0xFFFC00 && a < 0xFFFE00));
 }
 
 static uint8_t get(struct St* st, uint32_t a) {
 	struct StState* const m = &st->m;
+	if (a >= 0xFF8900 && a < 0xFF9300) {
+		return a < 0xFF8A00 ? sampleGet(st, a) : a < 0xFF8B00 ? stBlitGet(st, a & 63) : 0xFF;   // (no controllers in the STE's ports)
+	}
+	if (st->model == ST_STE) {
+		switch (a) {
+		case 0xFF820D: return m->baseLow;
+		case 0xFF820F: return m->wider;
+		case 0xFF8264: case 0xFF8265: return m->scroll;
+		default: break;
+		}
+	}
 	switch (a) {
 	case 0xFF8001: return m->config;
 	case 0xFF8201: return m->baseHigh;
@@ -345,6 +571,27 @@ static uint8_t get(struct St* st, uint32_t a) {
 
 static void put(struct St* st, uint32_t a, uint8_t v) {
 	struct StState* const m = &st->m;
+	if (a >= 0xFF8900 && a < 0xFF9300) {
+		if (a < 0xFF8A00) {
+			samplePut(st, a, v);
+		} else if (a < 0xFF8B00) {
+			stBlitPut(st, a & 63, v);
+		}
+		return;
+	}
+	if (st->model == ST_STE && a >= 0xFF8200 && a < 0xFF8268) {
+		switch (a) {
+		case 0xFF8201: case 0xFF8203: m->baseLow = 0; break;   // (as a program for the ST expects)
+		case 0xFF8205: case 0xFF8207: case 0xFF8209:
+			stVideoRun(st);
+			m->counter = withByte(m->counter, v, (0xFF8209 - a) * 4);
+			return;
+		case 0xFF820D: stVideoRun(st), m->baseLow = v & 0xFE; return;
+		case 0xFF820F: stVideoRun(st), m->wider = v; return;
+		case 0xFF8264: case 0xFF8265: stVideoRun(st), m->scroll = v & 15, m->scrollEarly = a & 1; return;
+		default: break;
+		}
+	}
 	switch (a) {
 	case 0xFF8001: stVideoRun(st), m->config = v & 15; return;
 	case 0xFF8201: stVideoRun(st), m->baseHigh = v & 0x3F; return;
@@ -359,7 +606,7 @@ static void put(struct St* st, uint32_t a, uint8_t v) {
 	if (a >= 0xFF8240 && a < 0xFF8260) {
 		int const n = (int) (a & 31) >> 1;
 		stVideoRun(st);
-		m->palette[n] = (uint16_t) (a & 1 ? (m->palette[n] & 0x700) | (v & 0x77) : (m->palette[n] & 0x77) | (v & 7) << 8);
+		m->palette[n] = (uint16_t) (a & 1 ? (m->palette[n] & 0xF00) | v : (m->palette[n] & 0xFF) | v << 8) & (st->model == ST_STE ? 0xFFF : 0x777);
 		stVideoColor(st, n);
 	} else if (a >= 0xFF8800 && a < 0xFF8900) {
 		if (!(a & 3)) {
@@ -381,9 +628,9 @@ static void put(struct St* st, uint32_t a, uint8_t v) {
 // How long each chip keeps the processor: the 68901 four clocks, the 6850s until their own slow clock comes round
 static void waits(struct St* st, uint32_t a) {
 	struct StState* const m = &st->m;
-	if (a < 0xFF8900) {
+	if (a < 0xFFFA00) {
 		m->clock = (m->clock + 3) & ~3ull;
-	} else if (a < 0xFFFC00) {
+	} else if (a < 0xFFFC00 || a >= 0xFFFC20) {
 		m->clock += 4;
 	} else {
 		m->clock += 6;
@@ -391,13 +638,28 @@ static void waits(struct St* st, uint32_t a) {
 	}
 }
 
+// The Mega ST's clock, in the low half of its bytes
+static struct Rp5c01* calendar(struct St* st, uint32_t a) {
+	struct StState* const m = &st->m;
+	while (m->calendarAt + ST_HZ <= m->clock) {
+		m->calendarAt += ST_HZ;
+		rp5c01Run(&m->calendar, ST_HZ, ST_HZ);
+	}
+	m->calendar.address = a >> 1 & 15;
+	return &m->calendar;
+}
+static bool isCalendar(const struct St* st, uint32_t a) { return st->model == ST_MEGA && a >= 0xFFFC20 && a < 0xFFFC40; }
+
 uint16_t stIoRead(struct St* st, uint32_t a, bool upper, bool lower) {
-	if (nothingAt(a)) {
+	if (nothingAt(st, a)) {
 		stBusError(a | !upper, true);
 	}
 	waits(st, a);
 	if (a == 0xFF8604 || a == 0xFF8606) {
 		return diskRead(st, a);
+	}
+	if (isCalendar(st, a)) {
+		return 0xFF00 | rp5c01Read(calendar(st, a));
 	}
 	if (a >= 0xFFFC00) {
 		uint8_t const v = a < 0xFFFC08 && upper ? aciaRead(st, a >> 2 & 1, a & 2) : 0xFF;
@@ -407,13 +669,23 @@ uint16_t stIoRead(struct St* st, uint32_t a, bool upper, bool lower) {
 }
 
 void stIoWrite(struct St* st, uint32_t a, uint16_t v, bool upper, bool lower) {
-	if (nothingAt(a)) {
+	if (nothingAt(st, a)) {
 		stBusError(a | !upper, false);
 	}
 	waits(st, a);
 	if (a == 0xFF8604 || a == 0xFF8606) {
 		diskWrite(st, a, v);
 		st->m.next = st->m.clock;
+		return;
+	}
+	if (st->model == ST_STE && (a == 0xFF8922 || a == 0xFF8924)) {
+		wirePut(st, a, v, upper, lower);
+		return;
+	}
+	if (isCalendar(st, a)) {
+		if (lower) {
+			rp5c01Write(calendar(st, a), (uint8_t) v);
+		}
 		return;
 	}
 	if (a >= 0xFFFC00) {
@@ -431,6 +703,31 @@ void stIoWrite(struct St* st, uint32_t a, uint16_t v, bool upper, bool lower) {
 	}
 }
 
+uint16_t stDmaRead(struct St* st, uint32_t a) {
+	a &= 0xFFFFFE;
+	if (a >= 8 && a < 0x400000) {
+		uint32_t const at = stRamAt(st, a);
+		return at == UINT32_MAX ? 0xFFFF : (uint16_t) (st->ram[at] << 8 | st->ram[at + 1]);
+	}
+	uint32_t const in = a < 8 ? a : a - st->romAt;
+	if (in < st->romSize) {
+		return (uint16_t) (st->rom[in] << 8 | st->rom[in + 1]);
+	}
+	return a < 0xFF8000 || nothingAt(st, a) || (a & 0xFFFFC0) == 0xFF8A00 ? 0xFFFF : stIoRead(st, a, true, true);
+}
+
+void stDmaWrite(struct St* st, uint32_t a, uint16_t v) {
+	a &= 0xFFFFFE;
+	if (a >= 8 && a < 0x400000) {
+		uint32_t const at = stRamAt(st, a);
+		if (at != UINT32_MAX) {
+			st->ram[at] = (uint8_t) (v >> 8), st->ram[at + 1] = (uint8_t) v;
+		}
+	} else if (a >= 0xFF8000 && !nothingAt(st, a) && (a & 0xFFFFC0) != 0xFF8A00) {
+		stIoWrite(st, a, v, true, true);
+	}
+}
+
 // --- Time
 
 void stEvents(struct St* st) {
@@ -444,11 +741,18 @@ void stEvents(struct St* st) {
 		}
 	}
 	diskRun(st);
+	if (m->samples.control & 1) {
+		stSoundRun(st);
+	}
 	uint64_t next = stVideoNext(st), n = aciaRun(st);
 	next = n < next ? n : next;
 	n = stKeyboardRun(st);
 	next = n < next ? n : next;
 	n = diskNext(st);
+	next = n < next ? n : next;
+	n = samplesNext(st);
+	next = n < next ? n : next;
+	n = stBlitBusy(st) ? m->blitter.at : UINT64_MAX;
 	next = n < next ? n : next;
 	uint32_t const timer = mfpNext(&m->mfp);
 	if (timer != UINT32_MAX) {
@@ -483,6 +787,18 @@ bool stSetRom(struct St* st, const uint8_t* data, size_t size) {
 	return true;
 }
 
+// The STE's and the blitter's part of a reset: the volumes stay
+static void resetLater(struct St* st) {
+	struct StState* const m = &st->m;
+	struct StSamples const was = m->samples;
+	m->baseLow = m->wider = m->scroll = m->scrollEarly = 0;
+	memset(&m->blitter, 0, sizeof(m->blitter));
+	memset(&m->samples, 0, sizeof(m->samples));
+	m->samples.master = was.master, m->samples.left = was.left, m->samples.right = was.right;
+	m->samples.mix = was.mix, m->samples.bass = was.bass, m->samples.treble = was.treble;
+	m->mfp.timer[0].input = 0;
+}
+
 // What the processor's RESET does to the others
 void stResetPin(struct St* st) {
 	struct StState* const m = &st->m;
@@ -492,6 +808,7 @@ void stResetPin(struct St* st) {
 	diskRun(st);
 	stSyncMfp(st);
 	m->sync = m->shift = 0;
+	resetLater(st);
 	wd179xReset(&m->fdc, &d);
 	mfpReset(&m->mfp);
 	psgPower(&m->psg);
@@ -507,6 +824,7 @@ static void restart(struct St* st) {
 	m->dmaMode = m->dmaBytes = 0;
 	m->dmaSectors = m->dmaFill = m->dmaError = 0;
 	m->hbl = m->vbl = 0;
+	resetLater(st);
 	wd179xReset(&m->fdc, &d);
 	mfpReset(&m->mfp);
 	psgPower(&m->psg);
@@ -525,8 +843,18 @@ void stPower(struct St* st) {
 	for (int i = 0; i < 16; i++) {
 		stVideoColor(st, i);
 	}
+	struct StSamples* const s = &st->m.samples;
+	s->master = 40, s->left = s->right = 20, s->mix = 1, s->bass = s->treble = 6;
 	restart(st);
 	stKeyboardPower(st);
+	const uint8_t* const c = st->m.keyboard.clock;
+	int64_t const days = (st->startTime > 0 ? st->startTime : 0) / 86400;
+	int part[6];
+	for (int i = 0; i < 6; i++) {
+		part[i] = (c[i] >> 4) * 10 + (c[i] & 15);
+	}
+	rp5c01Set(&st->m.calendar, 1980, 2000 + part[0], part[1], part[2], (int) ((days + 6) % 7), part[3], part[4], part[5]);
+	st->m.calendar.left = ST_HZ;
 	stCpuPower(st);
 }
 
@@ -538,14 +866,15 @@ void stReset(struct St* st) {
 
 // --- Save states: a mark, the machine, its memory and the processor
 
-static char const mark[8] = "arqST\0\3";
+static char const mark[8] = "arqST\0\4";
 
 size_t stStateSize(const struct St* st) { return sizeof(mark) + sizeof(uint32_t) + sizeof(st->m) + st->ramSize + stCpuStateSize(); }
 
 bool stSaveState(const struct St* st, void* out) {
 	uint8_t* p = out;
 	memcpy(p, mark, sizeof(mark)), p += sizeof(mark);
-	memcpy(p, &st->ramSize, 4), p += 4;
+	uint32_t const kind = st->ramSize | (uint32_t) st->model;
+	memcpy(p, &kind, 4), p += 4;
 	memcpy(p, &st->m, sizeof(st->m)), p += sizeof(st->m);
 	memcpy(p, st->ram, st->ramSize), p += st->ramSize;
 	stCpuStateSave(p);
@@ -560,7 +889,7 @@ bool stLoadState(struct St* st, const void* in, size_t size) {
 	}
 	p += sizeof(mark);
 	memcpy(&ram, p, 4), p += 4;
-	if (ram != st->ramSize) {
+	if (ram != (st->ramSize | (uint32_t) st->model)) {
 		return false;
 	}
 	memcpy(&st->m, p, sizeof(st->m)), p += sizeof(st->m);
@@ -584,11 +913,16 @@ bool stLoadState(struct St* st, const void* in, size_t size) {
 	m->soundAt = now - m->soundAt > 1 << 20 ? now : m->soundAt;
 	m->keyboard.secondAt = m->keyboard.secondAt + ST_HZ < now ? now : m->keyboard.secondAt;
 	m->keyboard.got %= 7;
+	m->samples.count = m->samples.count > 8 ? 0 : m->samples.count & (m->samples.mode & 0x80 ? 15 : 14);
+	m->samples.at &= 0x3FFFFE, m->samples.stop &= 0x3FFFFE, m->samples.active &= 1;
+	m->scroll &= 15, m->scrolls &= 1;
+	m->calendarAt = now - m->calendarAt > 1ull << 40 ? now : m->calendarAt;
+	rp5c01Loaded(&m->calendar, ST_HZ);
 	mfpLoaded(&m->mfp);
 	psgLoaded(&m->psg);
 	wd179xLoaded(&m->fdc, &d);
 	for (int i = 0; i < 16; i++) {
-		m->palette[i] &= 0x777;
+		m->palette[i] &= st->model == ST_STE ? 0xFFF : 0x777;
 		stVideoColor(st, i);
 	}
 	m->next = now;
