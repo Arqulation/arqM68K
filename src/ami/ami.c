@@ -16,6 +16,7 @@ const struct AmiModelInfo amiModels[AMI_MODELS] = {
 	[AMI_A1200] = { "a1200", "Amiga 1200", AMI_AGA, 0x200000, 0, { 0x1483A091, 0x6C9B07D2 }, 0, true },
 	[AMI_CDTV] = { "cdtv", "Amiga CDTV", AMI_ECS, 0x100000, 0, { 0xC4F0F55F }, 0x42BAA124, true },
 	[AMI_CD32] = { "cd32", "Amiga CD32", AMI_AGA, 0x200000, 0, { 0x1E62D4A5 }, 0x87746BE2, true },
+	[AMI_A3000] = { "a3000", "Amiga 3000", AMI_ECS, 0x200000, 0, { 0xEFB239CC }, 0, true },
 	[AMI_A4000] = { "a4000", "Amiga 4000/030", AMI_AGA, 0x200000, 0, { 0xD6BAE334, 0x9E6AC152 }, 0, true },
 };
 
@@ -147,7 +148,7 @@ static uint16_t chipBus(struct Ami* a, uint16_t data) {
 // (vAmigaTS's custC, custD and customD2, on an A500 and an A500+). With Gayle they're only at the end, as the same tests
 // have it on an A1200; the A600's isn't known to be the same
 static bool chipsAt(const struct Ami* a, uint32_t address) {
-	if (a->model == AMI_A600 || a->model == AMI_A1200 || a->model == AMI_CD32 || a->model == AMI_A4000) {
+	if (a->model == AMI_A600 || a->model == AMI_A1200 || a->model == AMI_CD32 || amiIsBig(a)) {
 		return address >> 16 == 0xDF;
 	}
 	return address >= 0xC00000 && address < 0xE00000 && !(address >= 0xD80000 && address < 0xDE0000);
@@ -156,7 +157,7 @@ static bool chipsAt(const struct Ami* a, uint32_t address) {
 // The battery clock at $DC0000, a register every four bytes: the A500+'s own, the one that came with the A500's
 // memory expansion, and the A4000's, which is another chip
 static bool batteryAt(const struct Ami* a, uint32_t address) {
-	return address >> 16 == 0xDC && !(a->model == AMI_CDTV && address & 0x8000) && (a->model == AMI_A500PLUS || a->model == AMI_CDTV || a->model == AMI_A4000 || (a->model == AMI_A500 && !a->unexpanded));
+	return address >> 16 == 0xDC && !(a->model == AMI_CDTV && address & 0x8000) && (a->model == AMI_A500PLUS || a->model == AMI_CDTV || amiIsBig(a) || (a->model == AMI_A500 && !a->unexpanded));
 }
 
 static uint8_t* keptAt(struct Ami* a, uint32_t address) {
@@ -168,7 +169,7 @@ static void batteryRun(struct Ami* a) {
 	a->m.batteryAt = a->m.clock;
 	// (Never more than a frame, but in a state that's wrong)
 	uint32_t const clocks = passed < 1u << 24 ? (uint32_t) passed : 0;
-	if (a->model == AMI_A4000) {
+	if (amiIsBig(a)) {
 		rp5c01Run(&a->big.battery, (int32_t) clocks, (int32_t) amiClockHz(a));
 	} else {
 		msm6242Run(&a->m.battery, clocks, (uint32_t) amiClockHz(a));
@@ -188,8 +189,8 @@ static void bigClock(struct Ami* a) {
 
 // The A4000's Fat Gary at $DE0000 and Ramsey at $DE0003, as its Kickstart's own drivers use them (40.68): what's in the
 // top bit of the first three, how the memory is, and which Ramsey it is
-enum { RAMSEY_NUMBER = 0x0F };
-static bool bigAt(const struct Ami* a, uint32_t address) { return a->model == AMI_A4000 && address >> 16 == 0xDE; }
+enum { RAMSEY_NUMBER = 0x0F, RAMSEY_FIRST = 0x0D };   // (the A3000's: Commodore's A3000+ specification, 2.2.2)
+static bool bigAt(const struct Ami* a, uint32_t address) { return amiIsBig(a) && address >> 16 == 0xDE; }
 static uint8_t bigRead(const struct Ami* a, uint32_t address) {
 	const struct AmiBig* const b = &a->big;
 	switch (address & 0x43) {
@@ -197,7 +198,7 @@ static uint8_t bigRead(const struct Ami* a, uint32_t address) {
 	case 1: return b->faults ? 0xFF : 0x7F;
 	case 2: return b->cold ? 0xFF : 0x7F;
 	case 3: return b->ramsey;
-	case 0x43: return RAMSEY_NUMBER;
+	case 0x43: return a->model == AMI_A3000 ? RAMSEY_FIRST : RAMSEY_NUMBER;
 	}
 	return 0xFF;
 }
@@ -271,6 +272,12 @@ uint16_t amiRead(struct Ami* a, uint32_t address, bool upper, bool lower) {
 	if (bigAt(a, address)) {
 		return (uint16_t) (bigRead(a, address) << 8 | bigRead(a, address + 1));
 	}
+	if (scsiAt(a, address)) {
+		chipsRun(a, a->m.clock / 2);
+		uint16_t const data = scsiRead(a, address, upper, lower);
+		chipsLevels(a);
+		return data;
+	}
 	if (ideAt(a, address)) {
 		chipsRun(a, a->m.clock / 2);
 		uint16_t const data = ideRead(a, address, upper);
@@ -283,7 +290,7 @@ uint16_t amiRead(struct Ami* a, uint32_t address, bool upper, bool lower) {
 	}
 	if (batteryAt(a, address) && lower) {
 		batteryRun(a);
-		if (a->model == AMI_A4000) {
+		if (amiIsBig(a)) {
 			a->big.battery.address = address >> 2 & 15;
 			return (uint16_t) (0xFF00 | rp5c01Read(&a->big.battery));
 		}
@@ -340,6 +347,10 @@ void amiWrite(struct Ami* a, uint32_t address, uint16_t data, bool upper, bool l
 		if (lower) {
 			bigWrite(a, address + 1, (uint8_t) data);
 		}
+	} else if (scsiAt(a, address)) {
+		chipsRun(a, a->m.clock / 2);
+		scsiWrite(a, address, data, upper, lower);
+		chipsLevels(a);
 	} else if (ideAt(a, address)) {
 		chipsRun(a, a->m.clock / 2);
 		ideWrite(a, address, data, upper, lower);
@@ -354,7 +365,7 @@ void amiWrite(struct Ami* a, uint32_t address, uint16_t data, bool upper, bool l
 		}
 	} else if (batteryAt(a, address) && lower) {
 		batteryRun(a);
-		if (a->model == AMI_A4000) {
+		if (amiIsBig(a)) {
 			a->big.battery.address = address >> 2 & 15;
 			rp5c01Write(&a->big.battery, (uint8_t) data);
 		} else {
@@ -374,10 +385,11 @@ void amiPower(struct Ami* a) {
 	a->drives = a->model == AMI_CD32 || a->model == AMI_CDTV ? 0 : a->drives ? a->drives : 1;
 	memset(&a->big, 0, sizeof(a->big));
 	a->big.cold = 1;
-	if (a->model == AMI_A4000) {
+	if (amiIsBig(a)) {
 		a->m.fastAt = BIG_TOP - a->fastSize;   // (on its board, not one the system places)
 	}
 	idePower(a);
+	scsiPower(a);
 	akikoPower(a);
 	chipsPower(a);
 	msm6242Power(&a->m.battery, a->startTime);
@@ -424,7 +436,7 @@ enum { INSTRUCTION_MOST = 1 << 22 };
 
 size_t amiStateSize(const struct Ami* a) {
 	return STATE_HEAD + sizeof(a->m) + amiCpuStateSize() + amiModels[a->model].chipSize + amiModels[a->model].slowSize + a->fastSize +
-		(a->model == AMI_A4000 ? sizeof(a->big) : 0) + (a->hard ? sizeof(a->kept) : 0);
+		(amiIsBig(a) ? sizeof(a->big) : 0) + (a->model == AMI_A3000 ? sizeof(a->scsi) : 0) + (a->hard ? sizeof(a->kept) : 0);
 }
 
 static void stateHead(const struct Ami* a, uint8_t* head) {
@@ -450,9 +462,13 @@ bool amiSaveState(const struct Ami* a, void* out) {
 	memcpy(p + amiModels[a->model].chipSize, a->slow, amiModels[a->model].slowSize);
 	memcpy(p + amiModels[a->model].chipSize + amiModels[a->model].slowSize, a->fast, a->fastSize);
 	p += amiModels[a->model].chipSize + amiModels[a->model].slowSize + a->fastSize;
-	if (a->model == AMI_A4000) {
+	if (amiIsBig(a)) {
 		memcpy(p, &a->big, sizeof(a->big));
 		p += sizeof(a->big);
+	}
+	if (a->model == AMI_A3000) {
+		memcpy(p, &a->scsi, sizeof(a->scsi));
+		p += sizeof(a->scsi);
 	}
 	if (a->hard) {
 		memcpy(p, &a->kept, sizeof(a->kept));
@@ -481,7 +497,7 @@ bool amiLoadState(struct Ami* a, const void* in, size_t size) {
 	} else if (a->m.clock - a->m.frameEnd > INSTRUCTION_MOST) {
 		a->m.clock = a->m.frameEnd;
 	}
-	if (amiModels[a->model].chipSet != AMI_AGA) {
+	if (amiModels[a->model].chipSet != AMI_AGA && !amiIsBig(a)) {
 		a->m.clock &= ~UINT64_C(1);   // (the 68000's, but not the 68EC020's)
 	}
 	akikoLoaded(a);
@@ -495,12 +511,17 @@ bool amiLoadState(struct Ami* a, const void* in, size_t size) {
 	memcpy(a->chip, p, amiModels[a->model].chipSize);
 	memcpy(a->slow, p + amiModels[a->model].chipSize, amiModels[a->model].slowSize);
 	memcpy(a->fast, p + amiModels[a->model].chipSize + amiModels[a->model].slowSize, a->fastSize);
-	a->m.fastAt = a->model == AMI_A4000 ? BIG_TOP - a->fastSize : a->m.fastAt & 0xFF0000;
+	a->m.fastAt = amiIsBig(a) ? BIG_TOP - a->fastSize : a->m.fastAt & 0xFF0000;
 	p += amiModels[a->model].chipSize + amiModels[a->model].slowSize + a->fastSize;
-	if (a->model == AMI_A4000) {
+	if (amiIsBig(a)) {
 		memcpy(&a->big, p, sizeof(a->big));
 		rp5c01Loaded(&a->big.battery, (int32_t) amiClockHz(a));
 		p += sizeof(a->big);
+	}
+	if (a->model == AMI_A3000) {
+		memcpy(&a->scsi, p, sizeof(a->scsi));
+		scsiLoaded(a);
+		p += sizeof(a->scsi);
 	}
 	if (a->hard) {
 		// (Run-ahead loads one every frame, with nothing written in between)

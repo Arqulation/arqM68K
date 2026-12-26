@@ -49,7 +49,7 @@ static inline void looks(unsigned clocks) {
 
 // The model's processor when it's one of 32 bits, NULL for the 68000 here
 static const struct AmiCpu32* wide(void) {
-	return !machine || amiModels[machine->model].chipSet != AMI_AGA ? NULL : machine->model == AMI_A4000 ? &ami30 : &ami20;
+	return !machine ? NULL : amiIsBig(machine) ? &ami30 : amiModels[machine->model].chipSet == AMI_AGA ? &ami20 : NULL;
 }
 
 void amiCpuReset(void) {

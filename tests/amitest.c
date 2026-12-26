@@ -1000,6 +1000,132 @@ static void aga(void) {
 	frames(1);
 }
 
+// The A3000's SCSI, worked as a driver would: by hand with DMA, then the chip's combined commands
+static void chipSet(int reg, int v) {
+	amiWrite(&ami, 0xDD0048, (uint16_t) reg, 0, 1);
+	amiWrite(&ami, 0xDD0042, (uint16_t) v, 0, 1);
+}
+static int chipGet(int reg) {
+	amiWrite(&ami, 0xDD0048, (uint16_t) reg, 0, 1);
+	return amiRead(&ami, 0xDD0042, 0, 1) & 0xFF;
+}
+static int chipAsks(void) {
+	for (int i = 0; i < 40; i++) {
+		if (amiRead(&ami, 0xDD0048, 0, 1) & 0x80) {
+			return chipGet(0x17);
+		}
+		frames(1);
+	}
+	return -1;
+}
+static void chipCount(int n) { chipSet(0x12, n >> 16), chipSet(0x13, n >> 8 & 255), chipSet(0x14, n & 255); }
+static void dmaFrom(uint32_t address, int out) {
+	amiWrite(&ami, 0xDD003E, 0, 0, 1);
+	amiWrite(&ami, 0xDD000A, (uint16_t) (0x0C | out << 1), 0, 1);
+	amiWrite(&ami, 0xDD000C, (uint16_t) (address >> 16), 1, 1);
+	amiWrite(&ami, 0xDD000E, (uint16_t) address, 1, 1);
+	amiWrite(&ami, 0xDD0012, 0, 0, 1);
+}
+static void combined(const uint8_t* cdb, int size, int bytes) {
+	for (int i = 0; i < size; i++) {
+		chipSet(3 + i, cdb[i]);
+	}
+	chipSet(0x0F, 0), chipSet(0x10, 0);
+	chipCount(bytes);
+	chipSet(0x18, 0x08);
+}
+static void scsi(void) {
+	static const uint16_t program[] = { 0, 0x2000, 0x00F8, 0x0008, 0x60FE };
+	static uint8_t kept[AMI_ROM_SIZE], sectors[64 * 512];
+	enum AmiModel const model = ami.model;
+	uint32_t const fast = ami.fastSize, memory = 0x7C00000;
+	memcpy(kept, ami.rom, sizeof(kept));
+	for (size_t i = 0; i < sizeof(program) / 2; i++) {
+		ami.rom[2 * i] = (uint8_t) (program[i] >> 8), ami.rom[2 * i + 1] = (uint8_t) program[i];
+	}
+	for (size_t i = 0; i < sizeof(sectors); i++) {
+		sectors[i] = (uint8_t) (i / 512 * 7 + i);
+	}
+	ami.model = AMI_A3000;
+	ami.fastSize = 4 << 20;
+	amiHard(&ami, sectors, 64, NULL, 5);
+	amiPower(&ami);
+	frames(1);
+	check("the A3000's Ramsey", amiRead(&ami, 0xDE0042, 0, 1) & 0xFF, 0x0D);
+	chipSet(0, 0x0F);
+	chipSet(0x18, 0);
+	check("the SCSI chip's reset, advanced", chipAsks(), 1);
+	chipSet(1, 0x20);
+	chipSet(2, 2);
+	chipSet(0x15, 3);
+	chipSet(0x18, 6);
+	check("nobody at number 3", chipAsks(), 0x42);
+	chipSet(0x15, 0);
+	chipSet(0x18, 6);
+	check("the disk selected", chipAsks(), 0x11);
+	check("and it wants a message", chipAsks(), 0x8E);
+	chipSet(0x18, 0xA0);
+	frames(1);
+	check("a byte's wanted", amiRead(&ami, 0xDD0048, 0, 1) & 1, 1);
+	chipSet(0x19, 0x80);
+	check("then a command", chipAsks(), 0x1A);
+	static const uint8_t read[6] = { 0x08, 0, 0, 5, 2, 0 }, write[6] = { 0x0A, 0, 0, 9, 1, 0 }, past[6] = { 0x08, 0, 0, 63, 2, 0 };
+	chipCount(6);
+	chipSet(0x18, 0x20);
+	frames(1);
+	for (int i = 0; i < 6; i++) {
+		chipSet(0x19, read[i]);
+	}
+	check("then it has data", chipAsks(), 0x19);
+	dmaFrom(memory, 0);
+	chipCount(1024);
+	chipSet(0x18, 0x20);
+	uint8_t* const state = malloc(amiStateSize(&ami));
+	amiSaveState(&ami, state);
+	check("then its status", chipAsks(), 0x1B);
+	check("two sectors in memory", memcmp(ami.fast, sectors + 5 * 512, 1024), 0);
+	memset(ami.fast, 0, 1024);
+	check("a state from before them", amiLoadState(&ami, state, amiStateSize(&ami)), 1);
+	free(state);
+	check("comes to the same", chipAsks(), 0x1B);
+	check("with the same in memory", memcmp(ami.fast, sectors + 5 * 512, 1024), 0);
+	check("nothing left", chipGet(0x12) | chipGet(0x13) | chipGet(0x14), 0);
+	chipSet(0x18, 0xA0);
+	frames(1);
+	check("its status is good", chipGet(0x19), 0);
+	check("then a message", chipAsks(), 0x1F);
+	chipSet(0x18, 0xA0);
+	frames(1);
+	check("which is that it's done", chipGet(0x19), 0);
+	check("held", chipAsks(), 0x20);
+	chipSet(0x18, 3);
+	check("and it's off the bus", chipAsks(), 0x85);
+
+	for (int i = 0; i < 512; i++) {
+		ami.fast[i] = (uint8_t) (i * 3);
+	}
+	dmaFrom(memory, 1);
+	combined(write, 6, 512);
+	check("a combined write", chipAsks(), 0x16);
+	check("its status and how far it got", chipGet(0x0F) << 8 | chipGet(0x10), 0x60);
+	check("gone from the bus", chipAsks(), 0x85);
+	check("is on the disk", memcmp(ideSector(&ami, 9), ami.fast, 512), 0);
+	dmaFrom(memory, 0);
+	combined(past, 6, 1024);
+	check("past the disk's end there's no data", chipAsks(), 0x4B);
+	chipCount(0);
+	chipSet(0x10, 0x46);
+	chipSet(0x18, 0x08);
+	check("gone on with", chipAsks(), 0x16);
+	check("a status that isn't good", chipGet(0x0F), 2);
+	amiHard(&ami, NULL, 0, NULL, 0);
+	memcpy(ami.rom, kept, sizeof(kept));
+	ami.model = model;
+	ami.fastSize = fast;
+	amiPower(&ami);
+	frames(1);
+}
+
 // The battery clock: a register every four bytes, on the low half of the bus
 static int battery(int n) { return amiRead(&ami, 0xDC0000 + 4 * (uint32_t) n, 0, 1) & 15; }
 // The A4000: a program in its memory's processor, its registers and its disk
@@ -1570,6 +1696,7 @@ int main(void) {
 	ecs();
 	aga();
 	bigBox();
+	scsi();
 	cd32();
 	cdtv();
 	batteryClock();

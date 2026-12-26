@@ -64,10 +64,10 @@ static const struct KeysName keyNames[] = {
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_ami_model", "Machine", NULL,
-		"The Amiga 500 runs most floppy games. Hard-disk games (.lha) always have the 1200, or the 600 or the 4000 if that's chosen, and CDs the CD32 or, if they're made for it, the CDTV. The 500+ and the 600 have more of their memory where the chips reach it, "
-		"and a newer Kickstart that some older games don't start with. The 1200 is for games marked AGA or A1200, and the 4000 for what needs more speed or memory than it has. "
+		"The Amiga 500 runs most floppy games. Hard-disk games (.lha) always have the 1200, or the 600, the 3000 or the 4000 if that's chosen, and CDs the CD32 or, if they're made for it, the CDTV. The 500+ and the 600 have more of their memory where the chips reach it, "
+		"and a newer Kickstart that some older games don't start with. The 1200 is for games marked AGA or A1200, and the 4000 for what needs more speed or memory than it has. The 3000 is as fast, with the 600's graphics. "
 		"Applies when a game is loaded.",
-		NULL, "system", { { "a500", "Amiga 500" }, { "a500plus", "Amiga 500+" }, { "a600", "Amiga 600" }, { "a1200", "Amiga 1200" }, { "cdtv", "Amiga CDTV" }, { "cd32", "Amiga CD32" }, { "a4000", "Amiga 4000/030" }, { NULL, NULL } }, "a500" },
+		NULL, "system", { { "a500", "Amiga 500" }, { "a500plus", "Amiga 500+" }, { "a600", "Amiga 600" }, { "a1200", "Amiga 1200" }, { "cdtv", "Amiga CDTV" }, { "cd32", "Amiga CD32" }, { "a3000", "Amiga 3000" }, { "a4000", "Amiga 4000/030" }, { NULL, NULL } }, "a500" },
 	{ "arq_ami_region", "Region", NULL,
 		"PAL: 50 frames a second, as most Amigas and their games are. NTSC: 60. A hard-disk game that asks for one gets it. Applies on Restart.",
 		NULL, "system", { { "pal", "PAL (50 Hz)" }, { "ntsc", "NTSC (60 Hz)" }, { NULL, NULL } }, "pal" },
@@ -76,9 +76,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"games won't start with more than one. Applies on Restart.",
 		NULL, "system", { { "1", "1" }, { "2", "2" }, { "3", "3" }, { "4", "4" }, { NULL, NULL } }, "1" },
 	{ "arq_ami_fast", "Fast Memory", NULL,
-		"An expansion board of memory that only the processor uses, or the Amiga 4000's own. Hard-disk games (.lha) mostly need it; floppy games "
-		"don't, and a few won't start with it. Auto: 8 MB for hard-disk games, and on the 4000 16 for those and 4 for the rest. Applies when a game is loaded.",
-		NULL, "system", { { "auto", "Auto" }, { "0", "None" }, { "1", "1 MB" }, { "2", "2 MB" }, { "4", "4 MB" }, { "8", "8 MB" }, { "16", "16 MB (4000 only)" }, { NULL, NULL } }, "auto" },
+		"An expansion board of memory that only the processor uses, or the Amiga 3000's and 4000's own. Hard-disk games (.lha) mostly need it; floppy games "
+		"don't, and a few won't start with it. Auto: 8 MB for hard-disk games, and on those two 16 for those and 4 for the rest. Applies when a game is loaded.",
+		NULL, "system", { { "auto", "Auto" }, { "0", "None" }, { "1", "1 MB" }, { "2", "2 MB" }, { "4", "4 MB" }, { "8", "8 MB" }, { "16", "16 MB (3000 and 4000 only)" }, { NULL, NULL } }, "auto" },
 	{ "arq_ami_expansion", "Memory Expansion", NULL,
 		"The 512 KB most A500s had added, which later games need. Some early games only start without it. The other "
 		"machines go without. Applies on Restart.",
@@ -475,6 +475,7 @@ static const char* const romNames[AMI_MODELS] = {
 	[AMI_CDTV] = "Kickstart 1.3 (kick34005.A500)",
 	[AMI_CD32] = "Kickstart 3.1 (kick40060.CD32)",
 	[AMI_A4000] = "Kickstart 3.1 (kick40068.A4000)",
+	[AMI_A3000] = "Kickstart 3.1 (kick40068.A3000)",
 };
 
 static void chooseModel(void) {
@@ -490,7 +491,7 @@ typedef bool (*UseRom)(const char* path, uint32_t crc);
 static bool findRom(const uint32_t* first, UseRom use) {
 	// The usual names first, which saves reading the whole folder
 	static const char* const names[] = { "kick34005.A500", "kick33180.A500", "kick13.rom", "kick37175.A500", "kick40063.A600", "kick37350.A600",
-		"kick40068.A1200", "kick39106.A1200", "kick40068.A4000", "kick39106.A4000", "kick40060.CD32", "kick40060.CD32.ext", "kick34005.CDTV" };
+		"kick40068.A1200", "kick39106.A1200", "kick40068.A4000", "kick39106.A4000", "kick40068.A3000", "kick40060.CD32", "kick40060.CD32.ext", "kick34005.CDTV" };
 	const char* folder = NULL;
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &folder) || !folder) {
 		return false;
@@ -695,12 +696,12 @@ bool retro_load_game(const struct retro_game_info* game) {
 		arqLoadError(environ_cb, logger, "arqAMI", "the disc can't be read");
 		return false;
 	}
-	ami.model = hard && ami.model != AMI_A600 && ami.model != AMI_A4000 ? AMI_A1200 : cd && !chosen ? cdsForCdtv() ? AMI_CDTV : AMI_CD32 : ami.model;
+	ami.model = hard && ami.model != AMI_A600 && !amiIsBig(&ami) ? AMI_A1200 : cd && !chosen ? cdsForCdtv() ? AMI_CDTV : AMI_CD32 : ami.model;
 	// (Those with a CD have no floppy drive)
 	ami.model = game && !cd && ami.model == AMI_CD32 ? AMI_A1200 : game && !cd && ami.model == AMI_CDTV ? AMI_A500 : ami.model;
 	const char* const fast = optionValue(environ_cb, "arq_ami_fast");
 	ami.fastSize = !fast || !strcmp(fast, "auto") ? (hard ? 8u << 20 : 0) : (uint32_t) atoi(fast) << 20;
-	if (ami.model == AMI_A4000) {
+	if (amiIsBig(&ami)) {
 		ami.fastSize = !fast || !strcmp(fast, "auto") ? (hard ? 16u << 20 : 4u << 20) : ami.fastSize;
 	} else if (ami.fastSize > 8u << 20) {
 		ami.fastSize = 8u << 20;   // (the most a board can have)

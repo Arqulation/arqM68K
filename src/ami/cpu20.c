@@ -53,10 +53,12 @@ static inline void aligned(void) {
 
 #ifdef AMI_CPU30
 enum { FAST_CLOCKS = 5 };  // (a guess, for memory of 80 ns with Ramsey. Not measured)
-enum { ROM_CLOCKS = 8 };   // (and this for ROMs of 160 ns or so)
+// Jumpers set the ROM's: at 25 MHz 5, 6, 7 or 8 clocks leave it 160, 200, 240 or 280 ns (worked out from the A3000's table
+// of access times, which that fits at 16 MHz too). The A4000 comes set to 200, and the A3000's usual ROMs, of 250, need 280
+#define ROM_CLOCKS (machine->model == AMI_A3000 ? 8 : 6)
 #else
 enum { FAST_CLOCKS = 3 };  // (memory of 32 bits that never has it wait)
-enum { ROM_CLOCKS = 6 };   // (a guess: with Gayle's waits. Not measured)
+#define ROM_CLOCKS 6       // (a guess: with Gayle's waits. Not measured)
 #endif
 
 // Within a longword

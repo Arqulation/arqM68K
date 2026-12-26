@@ -14,12 +14,13 @@
 #include "ide.h"
 #include "msm6242.h"
 #include "rp5c01.h"
+#include "scsi.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-enum AmiModel { AMI_A500, AMI_A500PLUS, AMI_A600, AMI_A1200, AMI_CDTV, AMI_CD32, AMI_A4000, AMI_MODELS };
+enum AmiModel { AMI_A500, AMI_A500PLUS, AMI_A600, AMI_A1200, AMI_CDTV, AMI_CD32, AMI_A4000, AMI_A3000, AMI_MODELS };
 
 // The picture's dots are the high-resolution ones, two to a low-resolution one, and its lines are doubled, so
 // an interlaced picture fits as it is: a colour clock is four dots.
@@ -110,7 +111,8 @@ struct Ami {
 	} m;
 	uint8_t chip[AMI_CHIP_MOST], slow[AMI_SLOW_MOST], fast[AMI_FAST_MOST];
 	struct AmiKept kept;
-	struct AmiBig big;                          // the A4000's own, in its save states only
+	struct AmiBig big;                          // the A4000's and the A3000's own, in their save states only
+	struct AmiScsi scsi;                        // and the A3000's
 	uint64_t quietTo, plainTo;                  // the colour clock until which the chips ask for no interrupt, and only fetch
 	                                            // bitplanes (0: not known)
 
@@ -121,6 +123,9 @@ struct Ami {
 	int32_t discSector;                         // the sector whose sound this is, after the last sample before it
 	int16_t discSound[589][2];
 };
+
+// Those with a 68030, and with Fat Gary, Ramsey and the memory Ramsey keeps
+static inline bool amiIsBig(const struct Ami* ami) { return ami->model == AMI_A4000 || ami->model == AMI_A3000; }
 
 // The Kickstart, from a file's bytes: false when they aren't one's size.
 bool amiSetRom(struct Ami* ami, const uint8_t* data, size_t size);

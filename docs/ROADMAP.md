@@ -72,12 +72,14 @@ every game of its kind starts and answers input.
 
 - [x] The A4000/030's 68EC030 (Arqulators): its caches, and its access control registers without what they do. Its clocks are
   the 68020's but for the few its manual's tables have otherwise; that instructions overlap isn't there
-- [x] Its own memory, up to 16 MB, with Ramsey and Fat Gary as its Kickstart uses them. How long the memory and the ROM
-  take are guesses
+- [x] Its own memory, up to 16 MB, with Ramsey and Fat Gary as its Kickstart uses them. How long the memory
+  takes is as Commodore has it for the A3000+ at power-on, without its page mode and bursts, and the ROM as the jumpers
+  come set
 - [x] Its hard disk
 - [x] The clock with a battery, an RP5C01, as arqMSX has it
 - [ ] The A4000/040's 68040
-- [ ] The A3000: the 68030's memory management, a 68882 and the SCSI disk
+- [x] The A3000 and its SCSI disk. Guesses: how long the disk takes to answer, and how fast its data comes
+- [ ] Its 68030's memory management, which only the access control registers are there of, and a 68882
 
 ## How the hardware is decided
 
