@@ -625,12 +625,14 @@ static void put(struct St* st, uint32_t a, uint8_t v) {
 	}
 }
 
+static bool isCalendar(const struct St* st, uint32_t a) { return st->model == ST_MEGA && a >= 0xFFFC20 && a < 0xFFFC40; }
+
 // How long each chip keeps the processor: the 68901 four clocks, the 6850s until their own slow clock comes round
 static void waits(struct St* st, uint32_t a) {
 	struct StState* const m = &st->m;
 	if (a < 0xFFFA00) {
 		m->clock = (m->clock + 3) & ~3ull;
-	} else if (a < 0xFFFC00 || a >= 0xFFFC20) {
+	} else if (a < 0xFFFC00 || isCalendar(st, a)) {
 		m->clock += 4;
 	} else {
 		m->clock += 6;
@@ -648,7 +650,6 @@ static struct Rp5c01* calendar(struct St* st, uint32_t a) {
 	m->calendar.address = a >> 1 & 15;
 	return &m->calendar;
 }
-static bool isCalendar(const struct St* st, uint32_t a) { return st->model == ST_MEGA && a >= 0xFFFC20 && a < 0xFFFC40; }
 
 uint16_t stIoRead(struct St* st, uint32_t a, bool upper, bool lower) {
 	if (nothingAt(st, a)) {
