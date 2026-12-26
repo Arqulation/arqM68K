@@ -19,8 +19,8 @@ The Atari ST needs its TOS: version 1.00, 1.02 or 1.04, known by its contents to
 ## The Atari ST
 
 A disk that says it's an Atari ST's starts one by itself. Many games start from their disk; the others open on the ST's
-desktop, as on the real one: double-click the disk, then the game's program. The core options have the memory, the
-TOS version and the monitor. There's no STE, blitter or hard disk yet.
+desktop, where the game's program has to be double-clicked. With TOS 1.04 in the system folder that's done for you
+(an option turns it off). The core options also have the memory, the TOS version and the monitor. There's no STE, blitter or hard disk yet.
 
 ## Hard-disk games
 

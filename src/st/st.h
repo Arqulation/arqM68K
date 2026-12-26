@@ -52,6 +52,17 @@ struct StKeyboard {
 	uint64_t secondAt;
 };
 
+// Sectors given in place of the disk's own while its program is started (start.c)
+struct StSector {
+	uint8_t cylinder, head, sector;
+	uint8_t bytes[512];
+};
+struct StStart {
+	int count;
+	struct StSector sectors[5];
+	struct StSector last;        // the program's first
+};
+
 struct St {
 	uint8_t rom[ST_ROM_MOST];
 	uint32_t romSize, romAt;
@@ -61,6 +72,7 @@ struct St {
 	bool protect[2];
 	int64_t startTime;           // the keyboard's clock at power, seconds since 2000 began
 	struct StInput input;
+	struct StStart start;
 
 	// What a save state holds. Nothing in it points outside.
 	struct StState {
@@ -79,6 +91,7 @@ struct St {
 		uint8_t fetched, drawn;  // words of the next sixteen clocks', and how many of this one's are out (16: none left)
 		uint64_t enableAt[2];    // when timer B hears of the enable's end and beginning, 0 for not
 		uint8_t top, sixty;
+		uint8_t starting;        // the disk's program is still to be started
 		// The DMA chip's
 		uint16_t dmaMode;
 		uint8_t dmaSectors, dmaFill, dmaError;
@@ -111,6 +124,11 @@ bool stSetRom(struct St* st, const uint8_t* data, size_t size);
 void stPower(struct St* st);
 void stReset(struct St* st);
 void stInsert(struct St* st, int drive, struct ArqDisk* disk, bool protect);
+// Whether TOS would leave the disk to its desktop, and the program that's likely its game (of up to 12 letters), by the file's name.
+bool stStarts(struct ArqDisk* disk, const char* game, char* name);
+// After power and stInsert, with TOS 1.04: has the desktop start it. A reset does again.
+bool stStart(struct St* st, const char* game);
+uint8_t stStartByte(struct St* st, uint8_t v);
 void stRunFrame(struct St* st);
 double stClockHz(const struct St* st);
 double stFps(const struct St* st);

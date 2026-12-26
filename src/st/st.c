@@ -170,6 +170,10 @@ static struct Wd179xDrives drives(const struct St* st) {
 
 static void moveByte(struct St* st, const struct Wd179xDrives* d) {
 	struct StState* const m = &st->m;
+	if (!m->dmaSectors) {
+		wd179xRead(&m->fdc, d, 3);   // (it still takes the byte, and drops it: protections read a sector's label so)
+		return;
+	}
 	if (m->dmaMode & DMA_WRITE) {
 		if (!m->dmaFill) {
 			for (int i = 0; i < 16; i++) {
@@ -180,7 +184,8 @@ static void moveByte(struct St* st, const struct Wd179xDrives* d) {
 		wd179xWrite(&m->fdc, d, 3, m->dmaFifo[m->dmaFill]);
 		m->dmaFill = (m->dmaFill + 1) & 15;
 	} else {
-		m->dmaFifo[m->dmaFill] = wd179xRead(&m->fdc, d, 3);
+		uint8_t const v = wd179xRead(&m->fdc, d, 3);
+		m->dmaFifo[m->dmaFill] = __builtin_expect(m->starting, 0) ? stStartByte(st, v) : v;
 		m->dmaFill = (m->dmaFill + 1) & 15;
 		if (!m->dmaFill) {
 			for (int i = 0; i < 16; i++) {
@@ -206,7 +211,7 @@ static void diskRun(struct St* st) {
 		m->diskLeft += n * 1000000000ull;
 		wd179xRun(&m->fdc, &d, (uint32_t) (m->diskLeft / ST_HZ));
 		m->diskLeft %= ST_HZ;
-		if (wd179xDrq(&m->fdc) && m->dmaSectors && !(m->dmaMode & (DMA_OFF | DMA_HARD))) {
+		if (wd179xDrq(&m->fdc) && (m->dmaSectors || !(m->dmaMode & DMA_WRITE)) && !(m->dmaMode & (DMA_OFF | DMA_HARD))) {
 			moveByte(st, &d);
 		}
 	}
@@ -259,6 +264,10 @@ static void selectDrive(struct St* st) {
 
 void stInsert(struct St* st, int drive, struct ArqDisk* disk, bool protect) {
 	st->disks[drive] = disk;
+	if (!drive) {
+		st->start.count = 0;
+		st->m.starting = 0;
+	}
 	st->protect[drive] = protect;
 	wd179xChanged(&st->m.fdc);
 }
@@ -518,12 +527,13 @@ void stPower(struct St* st) {
 
 void stReset(struct St* st) {
 	restart(st);
+	st->m.starting = st->start.count > 0;
 	stCpuReset();
 }
 
 // --- Save states: a mark, the machine, its memory and the processor
 
-static char const mark[8] = "arqST\0\1";
+static char const mark[8] = "arqST\0\2";
 
 size_t stStateSize(const struct St* st) { return sizeof(mark) + sizeof(uint32_t) + sizeof(st->m) + st->ramSize + stCpuStateSize(); }
 
@@ -557,6 +567,7 @@ bool stLoadState(struct St* st, const void* in, size_t size) {
 	m->fetched &= 3, m->drawn = m->drawn > 16 ? 16 : m->drawn & 0x1C;
 	m->at &= 0x1FC, m->lineClocks = m->lineClocks == 224 || m->lineClocks == 508 ? m->lineClocks : 512;
 	m->line = m->line > 501 ? 0 : m->line;
+	m->starting = m->starting && st->start.count;
 	m->across &= 1, m->down &= 1, m->sixty &= 1;
 	m->counter &= 0x3FFFFE, m->dmaAt &= 0x3FFFFE, m->dmaFill &= 15, m->dmaBytes &= 511;
 	m->soundSteps = m->soundSteps > 8 ? 0 : m->soundSteps, m->soundPhase %= ST_HZ, m->diskLeft %= ST_HZ;

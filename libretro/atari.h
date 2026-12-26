@@ -23,6 +23,8 @@ struct AtariHeld {
 };
 
 bool atariOn(void);
+// The game's first disk, before atariStart: whether its program needs starting for it, by the file's name.
+void atariLook(retro_environment_t environ, struct ArqDisk* disk, const char* path);
 // Starts it, with the player's date and time in seconds since 2000 began: false, with the frontend told why, when it can't.
 // (Its disks go in after.)
 bool atariStart(retro_environment_t environ, retro_log_printf_t log, int64_t time);

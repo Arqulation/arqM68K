@@ -104,6 +104,11 @@ int main(int argc, char** argv) {
 		}
 		stInsert(&st, i - 3, disk, false);
 	}
+	if (getenv("START")) {
+		char name[13] = "";
+		bool const finds = stStarts(st.disks[0], getenv("START"), name);
+		printf("starts %d %s\n", finds && stStart(&st, getenv("START")), name);
+	}
 	int const frames = atoi(argv[2]);
 	struct timespec a, b;
 	clock_gettime(CLOCK_MONOTONIC, &a);

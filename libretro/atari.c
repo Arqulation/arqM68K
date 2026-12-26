@@ -14,8 +14,18 @@
 
 static struct St st;
 static bool on;
+static char game[64];            // the file's name, when its program is to be started
 
 bool atariOn(void) { return on; }
+
+void atariLook(retro_environment_t environ, struct ArqDisk* disk, const char* path) {
+	const char* const slash = strrchr(path, '/');
+	char program[13];
+	snprintf(game, sizeof(game), "%s", slash ? slash + 1 : path);
+	if (!disk || optionIs(environ, "arq_m68k_st_start", "disabled") || !stStarts(disk, game, program)) {
+		game[0] = 0;
+	}
+}
 
 // The ST's scan code for each of the Amiga's keys, by where they are and what they're for; its Undo and Insert are the Amiga keys
 static uint8_t const scan[0x68] = {
@@ -100,6 +110,7 @@ static void look(const char* folder, int wanted, bool ntsc, int* best, char* bes
 }
 
 static bool findTos(retro_environment_t environ, retro_log_printf_t log) {
+	enum { STARTS = 0x104 };        // the first whose desktop starts a program
 	const char* folder = NULL;
 	if (!environ(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &folder) || !folder) {
 		return false;
@@ -109,9 +120,16 @@ static bool findTos(retro_environment_t environ, retro_log_printf_t log) {
 	bool const ntsc = optionIs(environ, "arq_m68k_region", "ntsc");
 	char path[4096] = "", inner[4096];
 	int best = 0;
-	look(folder, wanted, ntsc, &best, path, sizeof(path));
 	snprintf(inner, sizeof(inner), "%s/st-tos", folder);
-	look(inner, wanted, ntsc, &best, path, sizeof(path));
+	if (game[0] && (!wanted || wanted == STARTS)) {
+		look(folder, STARTS, ntsc, &best, path, sizeof(path));
+		look(inner, STARTS, ntsc, &best, path, sizeof(path));
+	}
+	if (!best) {
+		game[0] = 0;
+		look(folder, wanted, ntsc, &best, path, sizeof(path));
+		look(inner, wanted, ntsc, &best, path, sizeof(path));
+	}
 	size_t size = 0;
 	uint8_t* const data = best ? arqReadFile(path, &size) : NULL;
 	bool const good = data && stSetRom(&st, data, size);
@@ -144,11 +162,19 @@ bool atariStart(retro_environment_t environ, retro_log_printf_t log, int64_t tim
 	return true;
 }
 
-void atariStop(void) { on = false; }
+void atariStop(void) {
+	on = false;
+	game[0] = 0;
+}
 void atariReset(void) { stReset(&st); }
 void atariInsert(unsigned drive, struct ArqDisk* disk) {
 	if (drive < 2) {
 		stInsert(&st, (int) drive, disk, false);
+		// (Only the disk it was started with)
+		if (!drive && disk && game[0]) {
+			stStart(&st, game);
+			game[0] = 0;
+		}
 	}
 }
 unsigned atariDrives(retro_environment_t environ) { return optionIs(environ, "arq_m68k_drives", "1") ? 1 : 2; }

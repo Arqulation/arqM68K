@@ -88,6 +88,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"The Atari ST's system, from the files in the system folder. Auto: 1.02 if it's there, which most games were made with, or another. "
 		"Some early games need 1.00. Applies when a game is loaded.",
 		NULL, "system", { { "auto", "Auto" }, { "1.00", "1.00" }, { "1.02", "1.02" }, { "1.04", "1.04" }, { NULL, NULL } }, "auto" },
+	{ "arq_m68k_st_start", "ST: Start the Game", NULL,
+		"Many ST disks only open on the desktop, for their program to be double-clicked. On, it's started for you, with TOS 1.04 if that's in "
+		"the system folder. Turn it off for a disk that then goes wrong. Applies when a game is loaded.",
+		NULL, "system", { { "enabled", NULL }, { "disabled", NULL }, { NULL, NULL } }, "enabled" },
 	{ "arq_m68k_st_memory", "ST: Memory", NULL,
 		"A few early games want no more than 512 KB, and some later ones more than 1 MB. Applies when a game is loaded.",
 		NULL, "system", { { "512", "512 KB" }, { "1024", "1 MB" }, { "2048", "2 MB" }, { "4096", "4 MB" }, { NULL, NULL } }, "1024" },
@@ -589,6 +593,9 @@ static bool isAtari(const struct retro_game_info* game) {
 		unsigned const machines = arqDiskPlatforms(looked);
 		enum ArqDiskKind const kind = arqDiskKind(looked);
 		atari = kind != ARQ_DISK_ADF && (kind == ARQ_DISK_SECTORS || (machines ? machines & 1u << ARQ_DISK_ATARI_ST && (asked || !(machines & 1u << ARQ_DISK_AMIGA)) : asked));
+	}
+	if (atari) {
+		atariLook(environ_cb, looked, game->path);
 	}
 	disksForget();
 	return atari;
