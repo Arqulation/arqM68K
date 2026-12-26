@@ -13,6 +13,7 @@
 static struct M68000 cpu;
 static struct St* machine;
 static jmp_buf faultJump;
+enum { LINE_MOST = 512 };        // more than a line's bytes: none further on has been read by an event's time
 static bool programs;            // this read is of the program, for a bus error's frame
 
 // The MMU gives the processor every other two clocks of the memory, so one that comes between waits
@@ -53,6 +54,9 @@ static inline void busWrite(uint32_t address, uint16_t v, bool upper, bool lower
 		align();
 		if (address < 8 || (address < 0x800 && !cpu.r.s)) {
 			stBusError(address | !upper, false);
+		}
+		if (__builtin_expect(machine->m.down && address - machine->m.counter < LINE_MOST, 0)) {
+			stVideoRun(machine);   // (what's shown before it is as it was)
 		}
 		uint32_t const at = stRamAt(machine, address);
 		if (at != UINT32_MAX) {
