@@ -1090,6 +1090,23 @@ static void batteryClock(void) {
 	ami.model = AMI_A600;
 	amiPower(&ami);
 	check("nor in an A600", battery(7) * 10 + battery(6), 165);
+	// The A4000's is another chip: its mode, whose block 1 has the 24 hours, is register 13
+	ami.model = AMI_A4000;
+	amiPower(&ami);
+	check("the A4000's clock's day", battery(8) * 10 + battery(7), 24);
+	check("its year, counted from 1900", battery(12) * 10 + battery(11), 26);
+	frames(49);
+	check("not yet a second later there", battery(0), 9);
+	frames(1);
+	check("a second later there", battery(1) * 10 + battery(0), 0);
+	check("the next day there", battery(8) * 10 + battery(7), 25);
+	amiWrite(&ami, 0xDC0034, 9, 0, 1);
+	check("its mode is there to be known by", battery(13), 9);
+	check("and that it counts 24 hours", battery(10), 1);
+	amiWrite(&ami, 0xDC0034, 10, 0, 1);
+	amiWrite(&ami, 0xDC0000, 5, 0, 1);
+	amiReset(&ami);
+	check("its own memory is kept in a reset", battery(0), 5);
 	ami.model = AMI_A500;
 	ami.startTime = 0;
 	amiPower(&ami);

@@ -153,10 +153,10 @@ static bool chipsAt(const struct Ami* a, uint32_t address) {
 	return address >= 0xC00000 && address < 0xE00000 && !(address >= 0xD80000 && address < 0xDE0000);
 }
 
-// The battery clock at $DC0000, a register every four bytes: the A500+'s own, and the one that came with the A500's
-// memory expansion
+// The battery clock at $DC0000, a register every four bytes: the A500+'s own, the one that came with the A500's
+// memory expansion, and the A4000's, which is another chip
 static bool batteryAt(const struct Ami* a, uint32_t address) {
-	return address >> 16 == 0xDC && !(a->model == AMI_CDTV && address & 0x8000) && (a->model == AMI_A500PLUS || a->model == AMI_CDTV || (a->model == AMI_A500 && !a->unexpanded));
+	return address >> 16 == 0xDC && !(a->model == AMI_CDTV && address & 0x8000) && (a->model == AMI_A500PLUS || a->model == AMI_CDTV || a->model == AMI_A4000 || (a->model == AMI_A500 && !a->unexpanded));
 }
 
 static uint8_t* keptAt(struct Ami* a, uint32_t address) {
@@ -167,7 +167,23 @@ static void batteryRun(struct Ami* a) {
 	uint64_t const passed = a->m.clock > a->m.batteryAt ? a->m.clock - a->m.batteryAt : 0;
 	a->m.batteryAt = a->m.clock;
 	// (Never more than a frame, but in a state that's wrong)
-	msm6242Run(&a->m.battery, passed < 1u << 24 ? (uint32_t) passed : 0, (uint32_t) amiClockHz(a));
+	uint32_t const clocks = passed < 1u << 24 ? (uint32_t) passed : 0;
+	if (a->model == AMI_A4000) {
+		rp5c01Run(&a->big.battery, (int32_t) clocks, (int32_t) amiClockHz(a));
+	} else {
+		msm6242Run(&a->m.battery, clocks, (uint32_t) amiClockHz(a));
+	}
+}
+
+// The A4000's, at the time the other would have. Its Kickstart's driver counts the years from 1900 (40.68)
+static void bigClock(struct Ami* a) {
+	const uint8_t* const d = a->m.battery.digits;
+	int two[6];
+	for (int i = 0; i < 6; i++) {
+		two[i] = d[i * 2 + 1] * 10 + d[i * 2];
+	}
+	rp5c01Set(&a->big.battery, 1900, 2000 + two[5], two[4], two[3], d[12], two[2], two[1], two[0]);
+	a->big.battery.left = (int32_t) amiClockHz(a);
 }
 
 // The A4000's Fat Gary at $DE0000 and Ramsey at $DE0003, as its Kickstart's own drivers use them (40.68): what's in the
@@ -267,6 +283,10 @@ uint16_t amiRead(struct Ami* a, uint32_t address, bool upper, bool lower) {
 	}
 	if (batteryAt(a, address) && lower) {
 		batteryRun(a);
+		if (a->model == AMI_A4000) {
+			a->big.battery.address = address >> 2 & 15;
+			return (uint16_t) (0xFF00 | rp5c01Read(&a->big.battery));
+		}
 		return (uint16_t) (0xFFF0 | msm6242Read(&a->m.battery, address >> 2));
 	}
 	return 0xFFFF;
@@ -334,7 +354,12 @@ void amiWrite(struct Ami* a, uint32_t address, uint16_t data, bool upper, bool l
 		}
 	} else if (batteryAt(a, address) && lower) {
 		batteryRun(a);
-		msm6242Write(&a->m.battery, address >> 2, (uint8_t) data);
+		if (a->model == AMI_A4000) {
+			a->big.battery.address = address >> 2 & 15;
+			rp5c01Write(&a->big.battery, (uint8_t) data);
+		} else {
+			msm6242Write(&a->m.battery, address >> 2, (uint8_t) data);
+		}
 	}
 }
 
@@ -347,7 +372,8 @@ void amiPower(struct Ami* a) {
 	memset(a->fast, 0, a->fastSize);
 	memset(a->picture, 0, sizeof(a->picture));
 	a->drives = a->model == AMI_CD32 || a->model == AMI_CDTV ? 0 : a->drives ? a->drives : 1;
-	a->big = (struct AmiBig) { .cold = 1 };
+	memset(&a->big, 0, sizeof(a->big));
+	a->big.cold = 1;
 	if (a->model == AMI_A4000) {
 		a->m.fastAt = BIG_TOP - a->fastSize;   // (on its board, not one the system places)
 	}
@@ -355,17 +381,20 @@ void amiPower(struct Ami* a) {
 	akikoPower(a);
 	chipsPower(a);
 	msm6242Power(&a->m.battery, a->startTime);
+	bigClock(a);
 	amiCpuPower(a);
 }
 
 void amiReset(struct Ami* a) {
 	batteryRun(a);
 	struct Msm6242 const battery = a->m.battery;
+	struct Rp5c01 const other = a->big.battery;
 	uint8_t saved[AKIKO_NVRAM], kept[CDTV_KEPT];
 	memcpy(saved, a->m.akiko.nvram, sizeof(saved));
 	memcpy(kept, a->m.cdtv.kept, sizeof(kept));
 	amiPower(a);
 	a->m.battery = battery;
+	a->big.battery = other;
 	memcpy(a->m.akiko.nvram, saved, sizeof(saved));
 	memcpy(a->m.cdtv.kept, kept, sizeof(kept));
 }
@@ -470,6 +499,7 @@ bool amiLoadState(struct Ami* a, const void* in, size_t size) {
 	p += amiModels[a->model].chipSize + amiModels[a->model].slowSize + a->fastSize;
 	if (a->model == AMI_A4000) {
 		memcpy(&a->big, p, sizeof(a->big));
+		rp5c01Loaded(&a->big.battery, (int32_t) amiClockHz(a));
 		p += sizeof(a->big);
 	}
 	if (a->hard) {

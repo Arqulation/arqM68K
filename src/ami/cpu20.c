@@ -197,6 +197,7 @@ static uint32_t dataRead(unsigned size, uint32_t address) {
 		}
 		return busRead(size, address);
 	}
+	idle(1);   // (its manual's 11.4: the two of a read, less one)
 	uint32_t v = 0;
 	for (unsigned i = 0; i < size; i++) {
 		v = v << 8 | fast[i];

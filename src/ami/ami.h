@@ -13,6 +13,7 @@
 #include "disk.h"
 #include "ide.h"
 #include "msm6242.h"
+#include "rp5c01.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -64,6 +65,7 @@ struct AmiBig {
 	uint8_t cold;                // the machine was switched on, and not only reset, until it's told that's been seen
 	uint8_t timeout, faults;     // an access to nothing ended by itself; and it's to be a bus error
 	uint8_t ramsey;              // how the memory is
+	struct Rp5c01 battery;       // its clock with a battery
 };
 
 struct Ami {
