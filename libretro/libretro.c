@@ -328,8 +328,9 @@ static void readInput(void) {
 	keysRead(input_state_cb, heldKeys, press);
 	bool pads[2][16];
 	for (unsigned port = 0; port < 2; port++) {
+		unsigned const pushed = stickPad ? stickDpadHeld(input_state_cb, port) : 0;
 		for (unsigned id = 0; id < 16; id++) {
-			pads[port][id] = input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id);
+			pads[port][id] = input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) || (pushed >> id & 1);
 		}
 	}
 	if (oskHas()) {
@@ -825,6 +826,8 @@ static bool hardOpen(const struct retro_game_info* game) {
 	return true;
 }
 
+static uint32_t const BOARD_MOST = 8u << 20;   // an expansion board's
+
 bool retro_load_game(const struct retro_game_info* game) {
 	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
@@ -845,17 +848,27 @@ bool retro_load_game(const struct retro_game_info* game) {
 	ami.model = hard && ami.model != AMI_A600 && !amiIsBig(&ami) ? AMI_A1200 : cd && !chosen ? cdsForCdtv() ? AMI_CDTV : AMI_CD32 : ami.model;
 	// (Those with a CD have no floppy drive)
 	ami.model = game && !cd && ami.model == AMI_CD32 ? AMI_A1200 : game && !cd && ami.model == AMI_CDTV ? AMI_A500 : ami.model;
+	if (hard) {
+		if (!hardOpen(game)) {
+			return false;
+		}
+		// A game that asks for more than an A1200's expansion has gets the A4000, when its Kickstart is there
+		if (ami.model == AMI_A1200 && whd.memory > BOARD_MOST - (BOARD_MOST >> 4) && findRom(amiModels[AMI_A4000].roms, useRom)) {
+			ami.model = AMI_A4000;
+		}
+	}
 	const char* const fast = optionValue(environ_cb, "arq_m68k_fast");
 	ami.fastSize = !fast || !strcmp(fast, "auto") ? (hard ? 8u << 20 : 0) : (uint32_t) atoi(fast) << 20;
 	if (amiIsBig(&ami)) {
 		ami.fastSize = !fast || !strcmp(fast, "auto") ? (hard ? 16u << 20 : 4u << 20) : ami.fastSize;
-	} else if (ami.fastSize > 8u << 20) {
-		ami.fastSize = 8u << 20;   // (the most a board can have)
+	} else if (ami.fastSize > BOARD_MOST) {
+		ami.fastSize = BOARD_MOST;   // (the most a board can have)
 	}
 	ami.drives = drives();
 	ami.unexpanded = optionIs(environ_cb, "arq_m68k_expansion", "disabled");
 	if (!findRom(amiModels[ami.model].roms, useRom)) {
 		arqLoadError(environ_cb, logger, "arqM68K", "the %s's %s isn't in the system folder", amiModels[ami.model].name, romNames[ami.model]);
+		hardClose();
 		cdsClose();
 		return false;
 	}

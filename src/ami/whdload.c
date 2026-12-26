@@ -88,7 +88,11 @@ static bool listed(const char* const* list, const char* text, size_t length) {
 
 static void addOption(char* options, const char* text, size_t length, const char* value) {
 	size_t at = strlen(options);
-	if (at + length + (value ? 2 * strlen(value) + 5 : 2) >= HARD_PATH / 2) {
+	size_t more = 2;
+	for (const char* v = value; v && *v; v++) {
+		more += 1 + (*v == '"' || *v == '*');
+	}
+	if (at + length + more + 3 >= HARD_PATH / 2) {
 		return;
 	}
 	options[at++] = ' ';
@@ -203,16 +207,101 @@ static size_t likeness(const char* path) {
 	return n;
 }
 
-static bool hasFile(const uint8_t* archive, size_t size, char* path) {
+// A file of the archive's, for the caller to free, and its name as it's there
+static uint8_t* fileOf(const uint8_t* archive, size_t size, char* path, size_t* length) {
 	struct ArqLha a;
 	arqLhaOpen(&a, archive, size);
 	while (arqLhaNext(&a)) {
 		if (!a.folder && same(a.path, path)) {
 			strcpy(path, a.path);
-			return true;
+			*length = a.unpackedSize;
+			return unpacked(&a);
 		}
 	}
-	return false;
+	return NULL;
+}
+
+// What a slave asks for besides the chip memory, or can do without (negative)
+static uint32_t slaveMemory(const uint8_t* p, size_t size) {
+	if (size < 0x44 || memcmp(p + 0x24, "WHDLOADS", 8) || get(p + 0x2C, 2) < 8) {
+		return 0;
+	}
+	uint32_t const n = get(p + 0x40, 4);
+	return n >> 31 ? 0 - n : n;
+}
+
+// --- A slave's settings: "C1:X:Name:Bit;C2:B:Name;..." for WHDLoad's window. Since 20.1 it stops with a message at a text
+// that isn't quite right, as those of some older slaves aren't. An option takes its place, so those get what's right of it
+
+enum { SETTINGS_MOST = 200 };
+
+static bool number(const char* p, size_t length, unsigned most) {
+	unsigned v = 0;
+	for (size_t i = 0; i < length; i++) {
+		if (p[i] < '0' || p[i] > '9' || (v = v * 10 + (unsigned) (p[i] - '0')) > most) {
+			return false;
+		}
+	}
+	return length;
+}
+
+// One of them, without its semicolon
+static bool isSetting(const char* p, size_t length) {
+	if (length == 2 && !memcmp(p, "BW", 2)) {
+		return true;
+	}
+	const char* parts[6];
+	size_t lengths[6];
+	unsigned count = 0;
+	for (size_t from = 0, i = 0; i <= length; i++) {
+		if (i < length && (uint8_t) p[i] < ' ') {
+			return false;
+		}
+		if (i == length || p[i] == ':') {
+			if (count == 6 || i == from) {
+				return false;
+			}
+			parts[count] = p + from, lengths[count++] = i - from;
+			from = i + 1;
+		}
+	}
+	if (count < 3 || lengths[0] != 2 || p[0] != 'C' || p[1] < '1' || p[1] > '5' || lengths[1] != 1 || memchr(parts[2], ',', lengths[2])) {
+		return false;
+	}
+	switch (*parts[1]) {
+	case 'B': return count == 3;
+	case 'X': return count == 4 && number(parts[3], lengths[3], 31);
+	case 'L': return count == 4;
+	case 'M': return count == 5;
+	default: return false;
+	}
+}
+
+static void mendSettings(const uint8_t* p, size_t size, char* options) {
+	if (size < 0x54 || memcmp(p + 0x24, "WHDLOADS", 8) || get(p + 0x2C, 2) < 17) {
+		return;
+	}
+	size_t const at = 0x20 + get(p + 0x52, 2);
+	const char* const text = (const char*) p + at;
+	const char* const end = at > 0x20 && at < size ? memchr(text, 0, size - at) : NULL;
+	if (!end || end == text) {
+		return;
+	}
+	char good[SETTINGS_MOST] = "";
+	bool bad = false;
+	for (const char* from = text; from < end;) {
+		const char* const stop = memchr(from, ';', (size_t) (end - from));
+		size_t const length = (size_t) ((stop ? stop : end) - from), so = strlen(good);
+		if (!isSetting(from, length)) {
+			bad = true;
+		} else if (so + length + 2 < sizeof(good)) {
+			snprintf(good + so, sizeof(good) - so, "%s%.*s", so ? ";" : "", (int) length, from);
+		}
+		from += length + 1;
+	}
+	if (bad) {
+		addOption(options, "Config", 6, good[0] ? good : "BW");
+	}
 }
 
 // The programs to choose from: the icons' whose slave is there. The first is the one named most like the game, and
@@ -232,9 +321,17 @@ static bool findPrograms(struct WhdGame* g, const uint8_t* archive, size_t size)
 		bool good = icon && readIcon(icon, a.unpackedSize, slave, options);
 		free(icon);
 		size_t const folder = folderOf(a.path);
+		uint32_t memory = 0;
 		if (good) {
 			snprintf(path, sizeof(path), "%.*s%s%s", (int) folder, a.path, folder ? "/" : "", slave);
-			good = hasFile(archive, size, path);
+			size_t length = 0;
+			uint8_t* const p = fileOf(archive, size, path, &length);
+			good = p;
+			if (p) {
+				mendSettings(p, length, options);
+				memory = slaveMemory(p, length);
+			}
+			free(p);
 		}
 		if (!good) {
 			continue;
@@ -258,6 +355,7 @@ static bool findPrograms(struct WhdGame* g, const uint8_t* archive, size_t size)
 			strcpy(g->slave, path);
 			strcpy(g->options, options);
 			g->region = p.region;
+			g->memory = memory;
 		}
 		more[found++] = p;
 	}
@@ -274,6 +372,12 @@ static bool findPrograms(struct WhdGame* g, const uint8_t* archive, size_t size)
 	while (!found && arqLhaNext(&a)) {
 		if (!a.folder && endsIn(a.path, ".slave")) {
 			strcpy(g->slave, a.path);
+			uint8_t* const p = unpacked(&a);
+			if (p) {
+				mendSettings(p, a.unpackedSize, g->options);
+				g->memory = slaveMemory(p, a.unpackedSize);
+			}
+			free(p);
 			found = 1;
 		}
 	}
@@ -288,15 +392,6 @@ static void noPreload(char* text) {
 	if (p) {
 		memset(p + 2, ' ', strlen("PRELOAD"));
 	}
-}
-
-// What a slave asks for besides the chip memory, or can do without (negative)
-static uint32_t slaveMemory(const uint8_t* p, size_t size) {
-	if (size < 0x44 || memcmp(p + 0x24, "WHDLOADS", 8) || get(p + 0x2C, 2) < 8) {
-		return 0;
-	}
-	uint32_t const n = get(p + 0x40, 4);
-	return n >> 31 ? 0 - n : n;
 }
 
 void whdChoose(struct WhdGame* g, unsigned program) {

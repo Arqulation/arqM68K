@@ -21,6 +21,7 @@ struct WhdGame {
 	enum WhdRegion { WHD_ANY, WHD_PAL, WHD_NTSC } region;   // the machine its icon asks for: WHDLoad can't change it
 	const char* problem;           // why whdMake failed
 	char slave[HARD_PATH], options[HARD_PATH];   // those of the program it starts with
+	uint32_t memory;               // what that asks for besides the chip memory
 	// All that the archive has icons for, that one first, when there are more: an intro, a data disk, a setup. They
 	// share the disk, what's saved on it and the save states
 	struct WhdProgram { char name[2 * 64]; char start[512]; enum WhdRegion region; }* programs;   // (name: UTF-8)
