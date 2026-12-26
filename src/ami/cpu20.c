@@ -27,6 +27,8 @@ static struct {
 #ifdef AMI_CPU30
 	// The data cache only saves time: nothing but the processor writes the memory it's for, and it writes through
 	uint32_t kept[64];
+	uint32_t access[7];
+	uint16_t accessStatus;
 #endif
 } cpu20;
 static struct Ami* machine;
@@ -290,6 +292,8 @@ static void stopped(void) {
 #define M68020_CACHE(bits) cacheControl(bits)
 #ifdef AMI_CPU30
 #define M68020_MC68030 1
+#define M68020_ACCESS cpu20.access
+#define M68020_ACCESS_STATUS cpu20.accessStatus
 #endif
 #include "m68020.inc"
 
