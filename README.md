@@ -22,6 +22,8 @@ with 8 MB of fast memory. It needs these in the system folder too, by these name
   arqAMI. Its author has the rights to it.
 - `kick34005.A500` with `kick34005.A500.RTB` for the many games that run on Kickstart 1.3, and in the same way
   `kick33180.A500`, `kick40063.A600`, `kick40068.A1200` and `kick40068.A4000` for the few that ask for those.
+- `xpk_User.lha`, the XPK package from Aminet (util/pack), for the few games whose files are packed with it. It isn't
+  part of arqAMI either.
 
 What a game writes is kept in the save folder as `<game>.hdsaves`. The archive isn't changed.
 

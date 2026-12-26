@@ -281,7 +281,7 @@ static bool findPrograms(struct WhdGame* g, const uint8_t* archive, size_t size)
 }
 
 // WHDLoad reads all of a game's files before it starts, for as long as there's memory: with more than there's room for
-// it leaves none for the screen, and at one packed with XPK it stops for want of the library. Those start without.
+// it leaves none for the screen, and at one packed with XPK it stops when it hasn't the library. Those start without.
 // The text stays as long as it was, and the disk otherwise the same
 static void noPreload(char* text) {
 	char* const p = strstr(text, "\" PRELOAD");
@@ -329,6 +329,68 @@ static uint8_t* findWhdload(WhdSystem system, void* with, size_t* size) {
 	}
 	free(package);
 	return p;
+}
+
+// --- Files packed with XPK, which WHDLoad unpacks as it reads them all before the start, when it has the library and the
+// packer's own: those are taken from their package in the system folder
+
+enum { PACKERS_MOST = 8 };
+struct Packers {
+	char names[PACKERS_MOST][5];
+	unsigned count;
+	bool more;             // than there's room for, or one whose name isn't one
+	uint64_t grows;        // how much longer their files are unpacked
+};
+
+// ("XPKF", the length of the rest, the packer's name, the length unpacked)
+static void notePacker(struct Packers* k, const uint8_t* p, size_t size) {
+	if (size < 16 || memcmp(p, "XPKF", 4)) {
+		return;
+	}
+	uint32_t const whole = get(p + 12, 4);
+	k->grows += whole > size ? whole - size : 0;
+	for (int i = 8; i < 12; i++) {
+		if (!((p[i] >= 'A' && p[i] <= 'Z') || (p[i] >= '0' && p[i] <= '9'))) {
+			k->more = true;
+			return;
+		}
+	}
+	for (unsigned i = 0; i < k->count; i++) {
+		if (!memcmp(k->names[i], p + 8, 4)) {
+			return;
+		}
+	}
+	if (k->count == PACKERS_MOST) {
+		k->more = true;
+		return;
+	}
+	memcpy(k->names[k->count], p + 8, 4);
+	k->names[k->count++][4] = 0;
+}
+
+// Whether all that they take is on the disk now
+static bool addPackers(struct AmiHard* disk, const struct Packers* k, WhdSystem system, void* with) {
+	size_t size = 0;
+	uint8_t* const package = system(with, "xpk_User.lha", &size);
+	unsigned found = 0;
+	struct ArqLha a;
+	arqLhaOpen(&a, package, package ? size : 0);
+	while (package && arqLhaNext(&a)) {
+		char from[64] = "xpk_User/Libs/xpkmaster.library", to[64] = "Libs/xpkmaster.library";
+		for (unsigned i = 0; !a.folder && i <= k->count; i++) {
+			if (i) {
+				snprintf(to, sizeof(to), "Libs/compressors/xpk%s.library", k->names[i - 1]);
+				snprintf(from, sizeof(from), "xpk_User/%s", to);
+			}
+			if (same(a.path, from)) {
+				uint8_t* const p = unpacked(&a);
+				found += p && hardAdd(disk, to, p, a.unpackedSize);
+				free(p);
+			}
+		}
+	}
+	free(package);
+	return !k->more && found == k->count + 1;
 }
 
 // --- What was saved: "arqAMIhd", 2, the made disk's id (two longs), how many sectors were written and each one's number
@@ -489,7 +551,7 @@ static bool makeDisk(struct WhdGame* g, const uint8_t* archive, size_t size, Whd
 		}
 	}
 	uint32_t slaves = 0;
-	bool packed = false;
+	struct Packers packers = { 0 };
 	arqLhaOpen(&a, archive, size);
 	while (good && arqLhaNext(&a)) {
 		const struct WhdFile* const f = a.folder ? NULL : findFile(g, a.path);
@@ -499,17 +561,18 @@ static bool makeDisk(struct WhdGame* g, const uint8_t* archive, size_t size, Whd
 			uint8_t* const p = unpacked(&a);
 			if (p) {
 				hardAdd(&g->disk, a.path, p, a.unpackedSize);
-				packed |= a.unpackedSize > 4 && !memcmp(p, "XPKF", 4);
+				notePacker(&packers, p, a.unpackedSize);
 				uint32_t const more = endsIn(a.path, ".slave") ? slaveMemory(p, a.unpackedSize) : 0;
 				slaves = more > slaves ? more : slaves;
 			}
 			free(p);
 		}
 	}
+	bool const packed = (packers.count || packers.more) && !addPackers(&g->disk, &packers, system, with);
 	hardFinish(&g->disk);
 	uint32_t const says = sectorOf(&g->disk, start, length);
 	g->startAt = g->programCount ? says : 0;
-	if (says && (packed || total + slaves > PRELOAD_MOST)) {
+	if (says && (packed || total + packers.grows + slaves > PRELOAD_MOST)) {
 		noPreload((char*) g->disk.data + (size_t) says * 512);
 		for (unsigned i = 0; i < g->programCount; i++) {
 			noPreload(g->programs[i].start);

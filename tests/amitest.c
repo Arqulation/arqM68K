@@ -1126,8 +1126,16 @@ static void lhaAdd(const char* folder, const char* name, const uint8_t* data, si
 }
 
 static bool newer;
+static uint8_t xpk[2000];   // a package of packers, when there is one
+static size_t xpkSize;
 static uint8_t* testSystem(void* with, const char* name, size_t* size) {
 	(void) with;
+	if (xpkSize && !strcmp(name, "xpk_User.lha")) {
+		uint8_t* const p = malloc(xpkSize);
+		memcpy(p, xpk, xpkSize);
+		*size = xpkSize;
+		return p;
+	}
 	if (strcmp(name, "WHDLoad")) {
 		return NULL;
 	}
@@ -1331,11 +1339,32 @@ static void hardGames(void) {
 	}
 	whdFree(&g);
 	// A file packed with XPK, which WHDLoad would stop at when it reads them all before the start
-	static const uint8_t packed[] = "XPKF and so on";
+	static const uint8_t packed[] = "XPKF\0\0\0\x20TEST\0\0\0\x40 and so on";
 	lhaAdd("Game/", "packed", packed, sizeof(packed));
 	check("a game with a packed file", whdMake(&g, lhaData, lhaSize, testSystem, NULL, NULL, 0), 1);
 	whdChoose(&g, 1);
 	check("isn't read before the start", g.startAt && !strstr((const char*) g.disk.data + (size_t) g.startAt * 512, "PRELOAD") && strstr(g.programs[0].start, ".slave\"         "), 1);
+	check("and has no packers", fileNow(&g, "Libs/xpkmaster.library", NULL), -1);
+	whdFree(&g);
+	// But with the package in the system folder it doesn't stop
+	size_t const game = lhaSize;
+	lhaAdd("xpk_User/Libs/", "xpkmaster.library", big, 500);
+	xpkSize = lhaSize - game;
+	memcpy(xpk, lhaData + game, xpkSize);
+	lhaSize = game;
+	check("a game with a packer missing", whdMake(&g, lhaData, lhaSize, testSystem, NULL, NULL, 0), 1);
+	check("isn't read either", !strstr(g.programs[0].start, "PRELOAD"), 1);
+	whdFree(&g);
+	lhaAdd("xpk_User/Libs/compressors/", "xpkOTHR.library", big, 200);
+	lhaAdd("xpk_User/Libs/compressors/", "xpkTEST.library", big, 300);
+	memcpy(xpk + xpkSize, lhaData + game, lhaSize - game);
+	xpkSize += lhaSize - game;
+	lhaSize = game;
+	check("a game with its packer", whdMake(&g, lhaData, lhaSize, testSystem, NULL, NULL, 0), 1);
+	check("is read", strstr(g.programs[0].start, "PRELOAD") != NULL, 1);
+	check("with the packer on its disk", fileNow(&g, "Libs/compressors/xpkTEST.library", NULL), 7ll << 32 | 300);
+	check("but no others", fileNow(&g, "Libs/compressors/xpkOTHR.library", NULL), -1);
+	xpkSize = 0;
 	whdFree(&g);
 	memcpy(lhaData, other, sizeof(other));
 	lhaSize = kept;
