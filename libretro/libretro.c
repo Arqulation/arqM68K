@@ -12,6 +12,7 @@
 #include "ami/ami.h"
 #include "ami/whdload.h"
 #include "programs.h"
+#include "stickdpad.h"
 
 #include <file/archive_file.h>
 #include <file/file_path.h>
@@ -106,6 +107,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Auto: the CD32 has its own pads and the other machines joysticks. Some hard-disk games use a CD32 pad's buttons too. "
 		"A is its red button, B blue, X yellow, Y green, L and R the shoulders and Start is play; with joysticks, those past A and B press keys.",
 		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joysticks" }, { "cd32", "CD32 Pads" }, { NULL, NULL } }, "auto" },
+	{ "arq_m68k_left_stick_dpad", "Left Stick as D-Pad", NULL,
+		"The left stick presses the D-pad too. Off: the game ignores the left stick.",
+		NULL, "input", SWITCH_VALUES, "enabled" },
 	{ "arq_m68k_mouse_stick", "Mouse on the Right Stick", NULL,
 		"The right stick moves the mouse. R2 is its left button and L2 its right one, with this on or off.",
 		NULL, "input", SWITCH_VALUES, "enabled" },
@@ -157,7 +161,7 @@ static const struct {
 };
 enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
 static int buttonKeys[BUTTONS];
-static bool oskWanted = true, stickMouse = true;
+static bool oskWanted = true, stickMouse = true, stickPad = true;
 static int mouseSpeed = 100;
 
 // The player's keyboard: each key where it is on the Amiga's. Help is F11, and the Amiga keys Page Up and Down too
@@ -258,7 +262,7 @@ static bool padHas(unsigned id) {
 static void giveDescriptors(void) {
 	const struct OskPage* const pages[] = { atariOn() ? &atariPage : &keyboardPage, &numberPage };
 	oskUse(pages, oskWanted ? 2 : 0);
-	static struct retro_input_descriptor d[2 * STICK + 2 * PAD_BUTTONS + BUTTONS + 6];
+	static struct retro_input_descriptor d[2 * STICK + 2 * PAD_BUTTONS + BUTTONS + 10];
 	static char names[BUTTONS][24];
 	unsigned n = 0;
 	for (unsigned port = 0; port < 2; port++) {
@@ -268,6 +272,10 @@ static void giveDescriptors(void) {
 		}
 		for (int i = 0; ami.input.pads && i < PAD_BUTTONS; i++) {
 			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, padButtons[i].id, padButtons[i].name };
+		}
+		if (stickPad) {
+			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Left / Right" };
+			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Up / Down" };
 		}
 	}
 	for (int i = 0; i < BUTTONS; i++) {
@@ -297,6 +305,7 @@ static void readOptions(void) {
 		optionIs(environ_cb, "arq_m68k_port1", "joystick") ? AMI_PORT_JOYSTICK : AMI_PORT_AUTO;
 	ami.input.pads = optionIs(environ_cb, "arq_m68k_pads", "cd32") || (ami.model == AMI_CD32 && !optionIs(environ_cb, "arq_m68k_pads", "joystick"));
 	stickMouse = !optionIs(environ_cb, "arq_m68k_mouse_stick", "disabled");
+	stickPad = !optionIs(environ_cb, "arq_m68k_left_stick_dpad", "disabled");
 	oskWanted = !optionIs(environ_cb, "arq_m68k_osk", "disabled");
 	const char* const speed = optionValue(environ_cb, "arq_m68k_mouse_speed");
 	mouseSpeed = speed && atoi(speed) > 0 ? atoi(speed) : 100;
@@ -878,11 +887,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		cdsClose();
 		return false;
 	}
-	if (hard) {
-		if (!hardOpen(game)) {
-			return false;
-		}
-	} else if (game && !cd) {
+	if (game && !cd && !hard) {
 		struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putDisk,
 			.blank = blankDisk(), .blankSize = BLANK_SIZE,
 			.more = (unsigned) ami.drives - 1, .insertMore = putMore };

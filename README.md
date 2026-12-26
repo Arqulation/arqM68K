@@ -25,7 +25,8 @@ desktop, where the game's program has to be double-clicked. With TOS 1.04 in the
 ## Hard-disk games
 
 An .lha archive of a game installed for WHDLoad starts by itself, on the Amiga 1200 (or the 600, 3000 or 4000 if one is chosen)
-with 8 MB of fast memory, or 16 on the 3000 and the 4000, which the largest need. It needs these in the system folder too, by these names:
+with 8 MB of fast memory. A game that asks for more starts on the 4000 with 16, when its Kickstart is there. It needs these in the
+system folder too, by these names:
 
 - `WHDLoad`, the program, or `WHDLoad_usr.lha`, the package it comes in, from whdload.de. It isn't part of
   arqM68K. Its author has the rights to it.
@@ -46,6 +47,12 @@ A CD image starts on the CD32 by itself, or on the CDTV if the disc was made for
 whose discs the frontend's disk control changes. To run a disc on the other one, choose it as the machine. Their own
 saved memory is kept as the game's .srm. The CD32's pad has seven buttons: A is the red one,
 B blue, X yellow, Y green, L and R the shoulders and Start is play.
+
+## Controls
+
+The D-pad and the left stick are the joystick (an option gives the left stick up), A is fire and B the second button.
+The right stick or a mouse moves the mouse, with R2 and L2 its buttons. Select opens the on-screen keyboard, and the
+other buttons are keys, which the options choose.
 
 ## Building
 
