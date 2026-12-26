@@ -1,7 +1,7 @@
 # Roadmap
 
-arqAMI emulates Commodore's Amigas in one core, the machine being a setting: A500, A500+, A600, A1200, CDTV and
-CD32. Each milestone is done when the hardware tests for its chips pass, or their failures are listed here, and
+arqAMI emulates Commodore's Amigas in one core, the machine being a setting: A500, A500+, A600, A1200, CDTV,
+CD32 and A4000/030. Each milestone is done when the hardware tests for its chips pass, or their failures are listed here, and
 every game of its kind starts and answers input.
 
 ## 1. The A500 and floppies
@@ -57,7 +57,7 @@ every game of its kind starts and answers input.
 - [x] A game's own options, from its icon
 - [x] What a game writes, in the save states and kept with the saves
 - [x] An archive's other programs, such as a game's separate setup, in the frontend's disk control
-- [ ] More than 8 MB of memory, which the largest installs ask for
+- [x] More than 8 MB of memory, which the largest installs ask for: on the A4000
 
 ## 4. CD32 and CDTV
 
@@ -67,6 +67,17 @@ every game of its kind starts and answers input.
 - [x] The CDTV's DMAC, drive, kept memory and extended ROM, as its own driver uses them, with the same guesses
 - [ ] The CDTV's memory cards
 - [x] CD images and CD audio (Arqulators, `disc/`)
+
+## 5. The A4000 and A3000
+
+- [x] The A4000/030's 68EC030 (Arqulators): its caches, and its access control registers without what they do. Its clocks are
+  the 68020's, which the manual's tables agree with where they were compared; that instructions overlap isn't there
+- [x] Its own memory, up to 16 MB, with Ramsey and Fat Gary as its Kickstart uses them. How long the memory and the ROM
+  take are guesses
+- [x] Its hard disk
+- [ ] The clock with a battery, an RP5C01
+- [ ] The A4000/040's 68040
+- [ ] The A3000: the 68030's memory management, a 68882 and the SCSI disk
 
 ## How the hardware is decided
 

@@ -1,22 +1,23 @@
 # arqAMI
 
 An emulator of the Commodore Amiga, for ARM and x86 handhelds and desktops: a libretro core and a standalone
-app. One core for every Amiga, with the machine as a setting. The Amiga 500, 500+, 600 and 1200 run games
-from floppy disks (.adf, .ipf), the 600 and 1200 hard-disk games (.lha), and the CDTV and
-CD32 their CDs (.chd, .cue, .iso, .ccd, .mds).
+app. One core for every Amiga, with the machine as a setting. The Amiga 500, 500+, 600, 1200 and
+4000/030 run games from floppy disks (.adf, .ipf), the 600, 1200 and 4000 hard-disk games (.lha), and the CDTV
+and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds).
 
 ## System ROMs
 
 It needs the machine's Kickstart in the system folder. The file is known by its contents, so its name
 doesn't matter; `kick34005.A500` is the usual one for the Amiga 500's Kickstart 1.3, `kick37175.A500`
-for the 500+'s 2.04, `kick37350.A600` for the 600's 2.05 and `kick40068.A1200` for the 1200's 3.1.
+for the 500+'s 2.04, `kick37350.A600` for the 600's 2.05, `kick40068.A1200` for the 1200's 3.1 and
+`kick40068.A4000` for the 4000's.
 The CD32 has two: `kick40060.CD32` and its extended ROM, `kick40060.CD32.ext`. So has the CDTV:
 `kick34005.A500`, the Amiga 500's, and `kick34005.CDTV`.
 
 ## Hard-disk games
 
-An .lha archive of a game installed for WHDLoad starts by itself, on the Amiga 1200 (or the 600 if that's chosen)
-with 8 MB of fast memory. It needs these in the system folder too, by these names:
+An .lha archive of a game installed for WHDLoad starts by itself, on the Amiga 1200 (or the 600 or 4000 if one is chosen)
+with 8 MB of fast memory, or 16 on the 4000, which the largest need. It needs these in the system folder too, by these names:
 
 - `WHDLoad`, the program, or `WHDLoad_usr.lha`, the package it comes in, from whdload.de. It isn't part of
   arqAMI. Its author has the rights to it.
