@@ -183,7 +183,9 @@ static unsigned freeCluster(const struct Reader* r, unsigned* sector) {
 			}
 		}
 		unsigned const v = s.bytes[at % 512] | (unsigned) s.bytes[at % 512 + 1] << 8;
-		if (!(c & 1 ? v >> 4 : v & 0xFFF)) {
+		// (A disk may say it has more tracks than were formatted)
+		struct StSector there;
+		if (!(c & 1 ? v >> 4 : v & 0xFFF) && readAt(r, r->data + (c - 2) * r->perCluster, &there)) {
 			*sector = loaded;
 			return c;
 		}
