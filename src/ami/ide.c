@@ -6,7 +6,8 @@
 // and over again at $DA2000, one every four bytes on the upper half of the bus, a second set $1000 further on; a word
 // from the disk has its first byte in the upper half. Then what's changed ($DA8000), what's latched ($DA9000), which of
 // those interrupt ($DAA000) and the card's timing ($DAB000), with a bit for the disk at the top of the first three. Its
-// number is read a bit at a time at $DE1000. What the disk does with its commands is as ATA-1 has it.
+// number is read a bit at a time at $DE1000. The A4000 has no Gayle: its disk's registers are at $DD2020 and $DD3020,
+// where the first of the second set has the interrupt in its top bit. What the disk does with its commands is as ATA-1 has it.
 #include "ami.h"
 
 #include <string.h>
@@ -41,10 +42,13 @@ void idePower(struct Ami* a) {
 }
 
 bool ideAt(const struct Ami* a, uint32_t address) {
-	return gayle(a) && (address >> 16 == 0xDA || address >> 12 == 0xDE1);
+	return (gayle(a) && (address >> 16 == 0xDA || address >> 12 == 0xDE1)) || (a->model == AMI_A4000 && address >> 13 == 0xDD2 >> 1 && address & 0x20);
 }
 
-bool ideAsks(const struct Ami* a) { return a->m.ide.told & a->m.ide.enable & GAYLE_IDE; }
+bool ideAsks(const struct Ami* a) {
+	const struct AmiIde* const d = &a->m.ide;
+	return a->model == AMI_A4000 ? d->line && !(d->control & 2) : d->told & d->enable & GAYLE_IDE;
+}
 
 static void ask(struct AmiIde* d) {
 	if (!d->line && !(d->control & 2)) {
@@ -312,6 +316,9 @@ uint16_t ideRead(struct Ami* a, uint32_t address, bool upper) {
 	case 11: return (uint16_t) (d->config << 8 | 0xFF);
 	case 0: case 2: break;
 	case 1: case 3:
+		if (a->model == AMI_A4000 && !reg) {
+			return ideAsks(a) ? 0xFFFF : 0x7FFF;
+		}
 		if (!a->hard || reg != 6) {
 			return 0xFFFF;
 		}

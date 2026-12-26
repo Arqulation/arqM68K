@@ -18,14 +18,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum AmiModel { AMI_A500, AMI_A500PLUS, AMI_A600, AMI_A1200, AMI_CDTV, AMI_CD32, AMI_MODELS };
+enum AmiModel { AMI_A500, AMI_A500PLUS, AMI_A600, AMI_A1200, AMI_CDTV, AMI_CD32, AMI_A4000, AMI_MODELS };
 
 // The picture's dots are the high-resolution ones, two to a low-resolution one, and its lines are doubled, so
 // an interlaced picture fits as it is: a colour clock is four dots.
 enum {
 	AMI_WIDTH = 4 * 188, AMI_HEIGHT = 2 * 288,
 	AMI_LINE_CLOCKS = 227, AMI_LINES_PAL = 313, AMI_LINES_NTSC = 263,   // (colour clocks; a long field's lines)
-	AMI_CHIP_MOST = 0x200000, AMI_SLOW_MOST = 0x180000, AMI_ROM_SIZE = 0x80000, AMI_FAST_MOST = 0x800000,
+	AMI_CHIP_MOST = 0x200000, AMI_SLOW_MOST = 0x180000, AMI_ROM_SIZE = 0x80000, AMI_FAST_MOST = 0x1000000,
 	AMI_WRITTEN_MOST = 7168,   // (words: more than a turn of the disk)
 	AMI_DRIVES = 4, AMI_SOUND_MOST = 2048,
 };
@@ -59,6 +59,13 @@ extern const struct AmiModelInfo amiModels[AMI_MODELS];
 
 enum { AMI_IRQ_MOST = 4 };   // the changes of interrupt level that can be on their way at once
 
+// What the A4000's Fat Gary and Ramsey have to be read and written (ami.c)
+struct AmiBig {
+	uint8_t cold;                // the machine was switched on, and not only reset, until it's told that's been seen
+	uint8_t timeout, faults;     // an access to nothing ended by itself; and it's to be a bus error
+	uint8_t ramsey;              // how the memory is
+};
+
 struct Ami {
 	enum AmiModel model;
 	bool ntsc;
@@ -72,7 +79,8 @@ struct Ami {
 	uint32_t hardSectors;
 	uint8_t* hardTouched;        // a bit for each that has been written, the caller's too, or NULL
 	uint32_t hardWrites;         // goes up with every one that's written
-	uint32_t fastSize;           // an expansion board's memory, 0 for none or 1, 2, 4 or 8 MB; set before power
+	uint32_t fastSize;           // an expansion board's memory, 0 for none or 1, 2, 4 or 8 MB, or the A4000's own, 4, 8, 12
+	                             // or 16; set before power
 	bool unexpanded;             // without the slow memory, for the games it upsets; set before power
 	bool alone;                  // draws on the machine's own core, not on a second one
 	int64_t startTime;           // the battery clock's at power: seconds since 2000 began, where the player is
@@ -100,6 +108,7 @@ struct Ami {
 	} m;
 	uint8_t chip[AMI_CHIP_MOST], slow[AMI_SLOW_MOST], fast[AMI_FAST_MOST];
 	struct AmiKept kept;
+	struct AmiBig big;                          // the A4000's own, in its save states only
 	uint64_t quietTo, plainTo;                  // the colour clock until which the chips ask for no interrupt, and only fetch
 	                                            // bitplanes (0: not known)
 
@@ -148,15 +157,18 @@ uint32_t amiCpuPc(void);
 size_t amiCpuStateSize(void);
 void amiCpuStateSave(uint8_t* out);
 void amiCpuStateLoad(const uint8_t* in);
-void ami20Power(struct Ami* ami);   // the 68EC020's
-void ami20Reset(void);
-void ami20Run(void);
-uint32_t ami20Pc(void);
-size_t ami20StateSize(void);
-void ami20StateSave(uint8_t* out);
-void ami20StateLoad(const uint8_t* in);
+// The same of the A1200's and the CD32's 68EC020 (cpu20.c) and the A4000's 68EC030 (cpu30.c)
+extern const struct AmiCpu32 {
+	void (*power)(struct Ami* ami);
+	void (*reset)(void);
+	void (*run)(void);
+	uint32_t (*pc)(void);
+	size_t stateSize;
+	void (*save)(uint8_t* out);
+	void (*load)(const uint8_t* in);
+} ami20, ami30;
 
-// For the 68EC020: the longword at an address of the chips' memory or the ROM (NULL when it's something else, or to be
+// For those: the longword at an address of the chips' memory or the ROM (NULL when it's something else, or to be
 // written and can't be), the wait for the chips' bus, and whether the ROM is over the memory at 0
 uint8_t* amiWide(struct Ami* ami, uint32_t address, bool read);
 void amiWaitChips(struct Ami* ami);

@@ -16,6 +16,7 @@ const struct AmiModelInfo amiModels[AMI_MODELS] = {
 	[AMI_A1200] = { "a1200", "Amiga 1200", AMI_AGA, 0x200000, 0, { 0x1483A091, 0x6C9B07D2 }, 0, true },
 	[AMI_CDTV] = { "cdtv", "Amiga CDTV", AMI_ECS, 0x100000, 0, { 0xC4F0F55F }, 0x42BAA124, true },
 	[AMI_CD32] = { "cd32", "Amiga CD32", AMI_AGA, 0x200000, 0, { 0x1E62D4A5 }, 0x87746BE2, true },
+	[AMI_A4000] = { "a4000", "Amiga 4000/030", AMI_AGA, 0x200000, 0, { 0xD6BAE334, 0x9E6AC152 }, 0, true },
 };
 
 double amiClockHz(const struct Ami* a) { return a->ntsc ? 7159090.0 : 7093790.0; }
@@ -134,6 +135,8 @@ static void boardWrite(struct Ami* a, uint32_t address, uint8_t v) {
 	}
 }
 
+enum { BIG_TOP = 0x8000000 };   // where the A4000's memory ends, however much there is
+
 // The word of an access of the 68000's stays on the chip bus until the next one there, its own or DMA's
 static uint16_t chipBus(struct Ami* a, uint16_t data) {
 	a->m.busDma = 0;
@@ -144,7 +147,7 @@ static uint16_t chipBus(struct Ami* a, uint16_t data) {
 // (vAmigaTS's custC, custD and customD2, on an A500 and an A500+). With Gayle they're only at the end, as the same tests
 // have it on an A1200; the A600's isn't known to be the same
 static bool chipsAt(const struct Ami* a, uint32_t address) {
-	if (a->model == AMI_A600 || a->model == AMI_A1200 || a->model == AMI_CD32) {
+	if (a->model == AMI_A600 || a->model == AMI_A1200 || a->model == AMI_CD32 || a->model == AMI_A4000) {
 		return address >> 16 == 0xDF;
 	}
 	return address >= 0xC00000 && address < 0xE00000 && !(address >= 0xD80000 && address < 0xDE0000);
@@ -165,6 +168,31 @@ static void batteryRun(struct Ami* a) {
 	a->m.batteryAt = a->m.clock;
 	// (Never more than a frame, but in a state that's wrong)
 	msm6242Run(&a->m.battery, passed < 1u << 24 ? (uint32_t) passed : 0, (uint32_t) amiClockHz(a));
+}
+
+// The A4000's Fat Gary at $DE0000 and Ramsey at $DE0003, as its Kickstart's own drivers use them (40.68): what's in the
+// top bit of the first three, how the memory is, and which Ramsey it is
+enum { RAMSEY_NUMBER = 0x0F };
+static bool bigAt(const struct Ami* a, uint32_t address) { return a->model == AMI_A4000 && address >> 16 == 0xDE; }
+static uint8_t bigRead(const struct Ami* a, uint32_t address) {
+	const struct AmiBig* const b = &a->big;
+	switch (address & 0x43) {
+	case 0: return b->timeout ? 0xFF : 0x7F;
+	case 1: return b->faults ? 0xFF : 0x7F;
+	case 2: return b->cold ? 0xFF : 0x7F;
+	case 3: return b->ramsey;
+	case 0x43: return RAMSEY_NUMBER;
+	}
+	return 0xFF;
+}
+static void bigWrite(struct Ami* a, uint32_t address, uint8_t v) {
+	struct AmiBig* const b = &a->big;
+	switch (address & 0x43) {
+	case 0: b->timeout = v >> 7; break;
+	case 1: b->faults = v >> 7; break;
+	case 2: b->cold = v >> 7; break;
+	case 3: b->ramsey = v; break;
+	}
 }
 
 uint8_t* amiWide(struct Ami* a, uint32_t address, bool read) {
@@ -224,6 +252,9 @@ uint16_t amiRead(struct Ami* a, uint32_t address, bool upper, bool lower) {
 	if (boardAt(a, address)) {
 		return boardRead(a, address);
 	}
+	if (bigAt(a, address)) {
+		return (uint16_t) (bigRead(a, address) << 8 | bigRead(a, address + 1));
+	}
 	if (ideAt(a, address)) {
 		chipsRun(a, a->m.clock / 2);
 		uint16_t const data = ideRead(a, address, upper);
@@ -282,6 +313,13 @@ void amiWrite(struct Ami* a, uint32_t address, uint16_t data, bool upper, bool l
 		if (upper) {
 			boardWrite(a, address, (uint8_t) (data >> 8));
 		}
+	} else if (bigAt(a, address)) {
+		if (upper) {
+			bigWrite(a, address, (uint8_t) (data >> 8));
+		}
+		if (lower) {
+			bigWrite(a, address + 1, (uint8_t) data);
+		}
 	} else if (ideAt(a, address)) {
 		chipsRun(a, a->m.clock / 2);
 		ideWrite(a, address, data, upper, lower);
@@ -309,6 +347,10 @@ void amiPower(struct Ami* a) {
 	memset(a->fast, 0, a->fastSize);
 	memset(a->picture, 0, sizeof(a->picture));
 	a->drives = a->model == AMI_CD32 || a->model == AMI_CDTV ? 0 : a->drives ? a->drives : 1;
+	a->big = (struct AmiBig) { .cold = 1 };
+	if (a->model == AMI_A4000) {
+		a->m.fastAt = BIG_TOP - a->fastSize;   // (on its board, not one the system places)
+	}
 	idePower(a);
 	akikoPower(a);
 	chipsPower(a);
@@ -353,7 +395,7 @@ enum { INSTRUCTION_MOST = 1 << 22 };
 
 size_t amiStateSize(const struct Ami* a) {
 	return STATE_HEAD + sizeof(a->m) + amiCpuStateSize() + amiModels[a->model].chipSize + amiModels[a->model].slowSize + a->fastSize +
-		(a->hard ? sizeof(a->kept) : 0);
+		(a->model == AMI_A4000 ? sizeof(a->big) : 0) + (a->hard ? sizeof(a->kept) : 0);
 }
 
 static void stateHead(const struct Ami* a, uint8_t* head) {
@@ -378,8 +420,13 @@ bool amiSaveState(const struct Ami* a, void* out) {
 	memcpy(p, a->chip, amiModels[a->model].chipSize);
 	memcpy(p + amiModels[a->model].chipSize, a->slow, amiModels[a->model].slowSize);
 	memcpy(p + amiModels[a->model].chipSize + amiModels[a->model].slowSize, a->fast, a->fastSize);
+	p += amiModels[a->model].chipSize + amiModels[a->model].slowSize + a->fastSize;
+	if (a->model == AMI_A4000) {
+		memcpy(p, &a->big, sizeof(a->big));
+		p += sizeof(a->big);
+	}
 	if (a->hard) {
-		memcpy(p + amiModels[a->model].chipSize + amiModels[a->model].slowSize + a->fastSize, &a->kept, sizeof(a->kept));
+		memcpy(p, &a->kept, sizeof(a->kept));
 	}
 	return true;
 }
@@ -419,10 +466,15 @@ bool amiLoadState(struct Ami* a, const void* in, size_t size) {
 	memcpy(a->chip, p, amiModels[a->model].chipSize);
 	memcpy(a->slow, p + amiModels[a->model].chipSize, amiModels[a->model].slowSize);
 	memcpy(a->fast, p + amiModels[a->model].chipSize + amiModels[a->model].slowSize, a->fastSize);
-	a->m.fastAt &= 0xFF0000;
+	a->m.fastAt = a->model == AMI_A4000 ? BIG_TOP - a->fastSize : a->m.fastAt & 0xFF0000;
+	p += amiModels[a->model].chipSize + amiModels[a->model].slowSize + a->fastSize;
+	if (a->model == AMI_A4000) {
+		memcpy(&a->big, p, sizeof(a->big));
+		p += sizeof(a->big);
+	}
 	if (a->hard) {
 		// (Run-ahead loads one every frame, with nothing written in between)
-		const uint8_t* const q = p + amiModels[a->model].chipSize + amiModels[a->model].slowSize + a->fastSize;
+		const uint8_t* const q = p;
 		size_t const some = a->kept.count * sizeof(*a->kept.data);
 		if (memcmp(&a->kept, q, offsetof(struct AmiKept, data)) || memcmp(a->kept.data, q + offsetof(struct AmiKept, data), some)) {
 			memcpy(&a->kept, q, sizeof(a->kept));

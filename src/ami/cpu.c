@@ -47,11 +47,14 @@ static inline void looks(unsigned clocks) {
 #define M68K_SPLIT
 #include "m68k.inc"
 
-static bool is20(void) { return machine && (machine->model == AMI_A1200 || machine->model == AMI_CD32); }
+// The model's processor when it's one of 32 bits, NULL for the 68000 here
+static const struct AmiCpu32* wide(void) {
+	return !machine || amiModels[machine->model].chipSet != AMI_AGA ? NULL : machine->model == AMI_A4000 ? &ami30 : &ami20;
+}
 
 void amiCpuReset(void) {
-	if (is20()) {
-		ami20Reset();
+	if (wide()) {
+		wide()->reset();
 		return;
 	}
 	cpu.r.s = 1;
@@ -69,8 +72,8 @@ void amiCpuReset(void) {
 
 void amiCpuPower(struct Ami* ami) {
 	machine = ami;
-	if (is20()) {
-		ami20Power(ami);
+	if (wide()) {
+		wide()->power(ami);
 		return;
 	}
 	memset(&cpu, 0, sizeof(cpu));
@@ -94,8 +97,8 @@ static void traced(void) {
 }
 
 void amiCpuRun(void) {
-	if (is20()) {
-		ami20Run();
+	if (wide()) {
+		wide()->run();
 		return;
 	}
 	// An address error longjmps back here, its exception due before the next instruction.
@@ -120,19 +123,19 @@ void amiCpuRun(void) {
 	}
 }
 
-uint32_t amiCpuPc(void) { return is20() ? ami20Pc() : cpu.r.pc; }
-size_t amiCpuStateSize(void) { return is20() ? ami20StateSize() : sizeof(cpu.r); }
+uint32_t amiCpuPc(void) { return wide() ? wide()->pc() : cpu.r.pc; }
+size_t amiCpuStateSize(void) { return wide() ? wide()->stateSize : sizeof(cpu.r); }
 void amiCpuStateSave(uint8_t* out) {
-	if (is20()) {
-		ami20StateSave(out);
+	if (wide()) {
+		wide()->save(out);
 		return;
 	}
 	memcpy(out, &cpu.r, sizeof(cpu.r));
 }
 
 void amiCpuStateLoad(const uint8_t* in) {
-	if (is20()) {
-		ami20StateLoad(in);
+	if (wide()) {
+		wide()->load(in);
 		return;
 	}
 	memcpy(&cpu.r, in, sizeof(cpu.r));

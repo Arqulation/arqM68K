@@ -3,41 +3,72 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 // The A1200's 68EC020: Arqulators' core on the Amiga's bus, at twice the 68000's clock, with its instruction cache.
-// The chips' memory and the ROM are 32 bits wide, the registers and the CIAs 16.
+// The chips' memory and the ROM are 32 bits wide, the registers and the CIAs 16. With AMI_CPU30, for cpu30.c, it's the
+// A4000's 68EC030, at a clock of its own, with 32 bits of address and a cache for data too.
 #include "m68020.h"
 #include "ami.h"
 
 #include <string.h>
 
+#ifdef AMI_CPU30
+#define ADDRESSES 0xFFFFFFFFu
+enum { CLOCK = 25000000, PART = 1 << 16 };   // (PART: of a 68000's clock)
+#else
+#define ADDRESSES 0xFFFFFFu
+enum { PART = 2 };
+#endif
+
 // What a save state holds of it
 static struct {
 	struct M68020 r;
-	uint32_t half;          // a clock of its own past m.clock, which counts two of them
+	uint32_t half;          // how far past m.clock it is, in PARTs of a clock
 	uint32_t tag[64];       // the instruction cache: the address of each longword with 1 for a supervisor's, 2 for none
 	uint32_t data[64];
+#ifdef AMI_CPU30
+	// The data cache only saves time: nothing but the processor writes the memory it's for, and it writes through
+	uint32_t kept[64];
+#endif
 } cpu20;
 static struct Ami* machine;
 
+#ifdef AMI_CPU30
+static uint32_t step;       // a clock of its own, in PARTs of the 68000's
+#else
+enum { step = 1 };
+#endif
+
 static inline void idle(uint32_t clocks) {
-	uint32_t const all = clocks + cpu20.half;
-	machine->m.clock += all >> 1;
-	cpu20.half = all & 1;
+	uint32_t const all = clocks * step + cpu20.half;
+	machine->m.clock += all / PART;
+	cpu20.half = all % PART;
 }
 
 // A cycle on the chips' bus starts with one of their clocks
 static inline void aligned(void) {
-	machine->m.clock = (machine->m.clock + cpu20.half + 1) & ~UINT64_C(1);
+	machine->m.clock = (machine->m.clock + (cpu20.half != 0) + 1) & ~UINT64_C(1);
 	cpu20.half = 0;
 }
 
+#ifdef AMI_CPU30
+enum { FAST_CLOCKS = 5 };  // (a guess, for memory of 80 ns with Ramsey. Not measured)
+enum { ROM_CLOCKS = 8 };   // (and this for ROMs of 160 ns or so)
+#else
 enum { FAST_CLOCKS = 3 };  // (memory of 32 bits that never has it wait)
 enum { ROM_CLOCKS = 6 };   // (a guess: with Gayle's waits. Not measured)
+#endif
 
 // Within a longword
 static uint32_t cycleRead(unsigned size, uint32_t address) {
-	uint32_t const whole = address & 0xFFFFFC;
+	uint32_t const whole = address & ADDRESSES & ~3u;
 	unsigned const shift = 8 * (4 - (address & 3) - size);
 	const uint8_t* const fast = amiFast(machine, whole);
+#ifdef AMI_CPU30
+	if (!fast && whole > 0xFFFFFF) {
+		// (Nothing there: neither more memory nor a board)
+		idle(FAST_CLOCKS);
+		return size == 4 ? 0xFFFFFFFF : (1u << 8 * size) - 1;
+	}
+#endif
 	const uint8_t* const p = fast ? fast : amiWide(machine, whole, true);
 	if (p) {
 		if (fast) {
@@ -74,7 +105,7 @@ static uint32_t cycleRead(unsigned size, uint32_t address) {
 }
 
 static void cycleWrite(unsigned size, uint32_t address, uint32_t data) {
-	uint8_t* const fast = amiFast(machine, address & 0xFFFFFC);
+	uint8_t* const fast = amiFast(machine, address & ADDRESSES & ~3u);
 	if (fast) {
 		idle(FAST_CLOCKS);
 		for (unsigned i = 0; i < size; i++) {
@@ -82,6 +113,12 @@ static void cycleWrite(unsigned size, uint32_t address, uint32_t data) {
 		}
 		return;
 	}
+#ifdef AMI_CPU30
+	if (address > 0xFFFFFF) {
+		idle(FAST_CLOCKS);
+		return;
+	}
+#endif
 	uint8_t* const p = amiWide(machine, address & 0xFFFFFC, false);
 	aligned();
 	if (p) {
@@ -113,25 +150,68 @@ static void cycleWrite(unsigned size, uint32_t address, uint32_t data) {
 }
 
 static uint32_t busRead(unsigned size, uint32_t address) {
-	address &= 0xFFFFFF;
+	address &= ADDRESSES;
 	unsigned const first = 4 - (address & 3);
 	if (size <= first) {
 		return cycleRead(size, address);
 	}
 	uint32_t const high = cycleRead(first, address);
-	return high << 8 * (size - first) | cycleRead(size - first, (address + first) & 0xFFFFFF);
+	return high << 8 * (size - first) | cycleRead(size - first, (address + first) & ADDRESSES);
 }
 
 static void busWrite(unsigned size, uint32_t address, uint32_t data) {
-	address &= 0xFFFFFF;
+	address &= ADDRESSES;
 	unsigned const first = 4 - (address & 3);
 	if (size <= first) {
 		cycleWrite(size, address, data);
 		return;
 	}
 	cycleWrite(first, address, data >> 8 * (size - first));
-	cycleWrite(size - first, (address + first) & 0xFFFFFF, data);
+	cycleWrite(size - first, (address + first) & ADDRESSES, data);
 }
+
+#ifdef AMI_CPU30
+// The caches have lines of four longwords, each with its own mark that it's there, under one address: a longword of
+// another line takes the whole one's place
+static inline void lineTake(uint32_t* tags, unsigned at, uint32_t tag) {
+	uint32_t* const line = tags + (at & ~3u);
+	for (int i = 0; i < 4; i++) {
+		line[i] = (line[i] ^ tag) & ~12u ? 2 : line[i];
+	}
+	tags[at] = tag;
+}
+
+// (The chips' memory and the registers aren't for the data cache, so the only longwords in it are the fast memory's)
+static uint32_t dataRead(unsigned size, uint32_t address) {
+	const uint8_t* const fast = amiFast(machine, address);
+	unsigned const at = address >> 2 & 63;
+	if (!(cpu20.r.cacrHigh & 1) || !fast || (address & 3) + size > 4) {
+		return busRead(size, address);
+	}
+	uint32_t const tag = (address & ~3u) | cpu20.r.s;
+	if (cpu20.kept[at] != tag) {
+		if (!(cpu20.r.cacrHigh & 2)) {
+			lineTake(cpu20.kept, at, tag);
+		}
+		return busRead(size, address);
+	}
+	uint32_t v = 0;
+	for (unsigned i = 0; i < size; i++) {
+		v = v << 8 | fast[i];
+	}
+	return v;
+}
+
+static void dataWrite(unsigned size, uint32_t address, uint32_t data) {
+	if ((cpu20.r.cacrHigh & 0x23) == 0x21 && size == 4 && !(address & 3) && amiFast(machine, address)) {
+		lineTake(cpu20.kept, address >> 2 & 63, address | cpu20.r.s);   // (WA: it's kept as it's written)
+	}
+	busWrite(size, address, data);
+}
+#else
+#define dataRead busRead
+#define dataWrite busWrite
+#endif
 
 static inline uint32_t program(uint32_t address) {
 	unsigned const at = address >> 2 & 63;
@@ -141,6 +221,9 @@ static inline uint32_t program(uint32_t address) {
 	}
 	uint32_t const data = busRead(4, address);
 	if ((cpu20.r.cacr & 3) == 1) {
+#ifdef AMI_CPU30
+		lineTake(cpu20.tag, at, tag);
+#endif
 		cpu20.tag[at] = tag, cpu20.data[at] = data;
 	}
 	return data;
@@ -152,12 +235,27 @@ static void cacheClear(void) {
 	}
 }
 
+#ifdef AMI_CPU30
+static void dataClear(void) {
+	for (int i = 0; i < 64; i++) {
+		cpu20.kept[i] = 2;
+	}
+}
+#endif
+
 static void cacheControl(unsigned bits) {
 	if (bits & 8) {
 		cacheClear();
 	} else if (bits & 4) {
 		cpu20.tag[cpu20.r.caar >> 2 & 63] = 2;
 	}
+#ifdef AMI_CPU30
+	if (bits & 0x800) {
+		dataClear();
+	} else if (bits & 0x400) {
+		cpu20.kept[cpu20.r.caar >> 2 & 63] = 2;
+	}
+#endif
 }
 
 // (The chips needn't come along until they may ask for an interrupt, or the bus does)
@@ -183,39 +281,54 @@ static void stopped(void) {
 
 #define m68020 cpu20.r
 #define M68020_IDLE(clocks) idle(clocks)
-#define M68020_READ(size, address) busRead((unsigned) (size), (address))
-#define M68020_WRITE(size, address, data) busWrite((unsigned) (size), (address), (data))
+#define M68020_READ(size, address) dataRead((unsigned) (size), (address))
+#define M68020_WRITE(size, address, data) dataWrite((unsigned) (size), (address), (data))
 #define M68020_FETCH(address) program(address)
 #define M68020_LEVEL() interruptLevel()
 #define M68020_STOPPED() stopped()
 #define M68020_ACKNOWLEDGE(level) (M68020_AUTOVECTOR + (level))
 #define M68020_CACHE(bits) cacheControl(bits)
+#ifdef AMI_CPU30
+#define M68020_MC68030 1
+#endif
 #include "m68020.inc"
 
-void ami20Reset(void) {
+static void reset(void) {
 	cacheClear();
+#ifdef AMI_CPU30
+	dataClear();
+#endif
 	m68020Reset();
 }
 
-void ami20Power(struct Ami* ami) {
+static void power(struct Ami* ami) {
 	machine = ami;
 	memset(&cpu20, 0, sizeof(cpu20));
 	cacheClear();
+#ifdef AMI_CPU30
+	dataClear();
+	step = (uint32_t) (amiClockHz(ami) / CLOCK * PART + 0.5);
+#endif
 	m68020Power();
 }
 
-void ami20Run(void) {
+static void run(void) {
 	while (machine->m.clock < machine->m.frameEnd) {
 		m68020Instruction();
 	}
 }
 
-uint32_t ami20Pc(void) { return cpu20.r.pc; }
-size_t ami20StateSize(void) { return sizeof(cpu20); }
-void ami20StateSave(uint8_t* out) { memcpy(out, &cpu20, sizeof(cpu20)); }
+static uint32_t pc(void) { return cpu20.r.pc; }
+static void save(uint8_t* out) { memcpy(out, &cpu20, sizeof(cpu20)); }
 
-void ami20StateLoad(const uint8_t* in) {
+static void load(const uint8_t* in) {
 	memcpy(&cpu20, in, sizeof(cpu20));
-	cpu20.half &= 1;
+	cpu20.half %= PART;
 	m68020Loaded();
 }
+
+#ifdef AMI_CPU30
+const struct AmiCpu32 ami30 = { power, reset, run, pc, sizeof(cpu20), save, load };
+#else
+const struct AmiCpu32 ami20 = { power, reset, run, pc, sizeof(cpu20), save, load };
+#endif
