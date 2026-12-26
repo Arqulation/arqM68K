@@ -376,7 +376,7 @@ static bool addPackers(struct AmiHard* disk, const struct Packers* k, WhdSystem 
 	struct ArqLha a;
 	arqLhaOpen(&a, package, package ? size : 0);
 	while (package && arqLhaNext(&a)) {
-		char from[64] = "xpk_User/Libs/xpkmaster.library", to[64] = "Libs/xpkmaster.library";
+		char from[64] = "xpk_User/Libs/xpkmaster.library", to[48] = "Libs/xpkmaster.library";
 		for (unsigned i = 0; !a.folder && i <= k->count; i++) {
 			if (i) {
 				snprintf(to, sizeof(to), "Libs/compressors/xpk%s.library", k->names[i - 1]);

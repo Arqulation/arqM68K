@@ -1344,6 +1344,7 @@ static void hardGames(void) {
 	check("a game with a packed file", whdMake(&g, lhaData, lhaSize, testSystem, NULL, NULL, 0), 1);
 	whdChoose(&g, 1);
 	check("isn't read before the start", g.startAt && !strstr((const char*) g.disk.data + (size_t) g.startAt * 512, "PRELOAD") && strstr(g.programs[0].start, ".slave\"         "), 1);
+	whdStart(&g, &ami);
 	check("and has no packers", fileNow(&g, "Libs/xpkmaster.library", NULL), -1);
 	whdFree(&g);
 	// But with the package in the system folder it doesn't stop
@@ -1362,6 +1363,7 @@ static void hardGames(void) {
 	lhaSize = game;
 	check("a game with its packer", whdMake(&g, lhaData, lhaSize, testSystem, NULL, NULL, 0), 1);
 	check("is read", strstr(g.programs[0].start, "PRELOAD") != NULL, 1);
+	whdStart(&g, &ami);
 	check("with the packer on its disk", fileNow(&g, "Libs/compressors/xpkTEST.library", NULL), 7ll << 32 | 300);
 	check("but no others", fileNow(&g, "Libs/compressors/xpkOTHR.library", NULL), -1);
 	xpkSize = 0;
