@@ -861,8 +861,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 		if (!hardOpen(game)) {
 			return false;
 		}
-		// A game that asks for more than an A1200's expansion has gets the A4000, when its Kickstart is there
-		if (ami.model == AMI_A1200 && whd.memory > BOARD_MOST - (BOARD_MOST >> 4) && findRom(amiModels[AMI_A4000].roms, useRom)) {
+		// A game that asks for more than an A1200's expansion has, or has a file that wouldn't fit in it, gets the A4000,
+		// when its Kickstart is there
+		if (ami.model == AMI_A1200 && (uint64_t) whd.memory + whd.largest > BOARD_MOST - (BOARD_MOST >> 4) && findRom(amiModels[AMI_A4000].roms, useRom)) {
 			ami.model = AMI_A4000;
 		}
 	}

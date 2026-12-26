@@ -25,7 +25,7 @@ desktop, where the game's program has to be double-clicked. With TOS 1.04 in the
 ## Hard-disk games
 
 An .lha archive of a game installed for WHDLoad starts by itself, on the Amiga 1200 (or the 600, 3000 or 4000 if one is chosen)
-with 8 MB of fast memory. A game that asks for more starts on the 4000 with 16, when its Kickstart is there. It needs these in the
+with 8 MB of fast memory. A game that asks for more, or has a file bigger than that, starts on the 4000 with 16, when its Kickstart is there. It needs these in the
 system folder too, by these names:
 
 - `WHDLoad`, the program, or `WHDLoad_usr.lha`, the package it comes in, from whdload.de. It isn't part of

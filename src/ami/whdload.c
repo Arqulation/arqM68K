@@ -602,6 +602,7 @@ static bool makeDisk(struct WhdGame* g, const uint8_t* archive, size_t size, Whd
 	while (arqLhaNext(&a)) {
 		space += (size_t) a.unpackedSize + a.unpackedSize / 64 + 3 * 512;
 		total += a.unpackedSize;
+		g->largest = a.unpackedSize > g->largest ? a.unpackedSize : g->largest;
 	}
 	if (space > (size_t) 512 << 20 || !hardMake(&g->disk, space, "Games")) {
 		free(program);
