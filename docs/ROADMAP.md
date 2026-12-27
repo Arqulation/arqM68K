@@ -92,8 +92,12 @@ every game of its kind starts and answers input.
 
 ## 7. The Sharp X68000
 
-- [ ] The X68000: its video chips and sprites, the 68901, the DMA controller, the YM2151 and the disk controller (the last two
-  are in Arqulators), and ADPCM sound
+- [x] The X68000 with floppy disks: its video chips and sprites, the 68901, the DMA controller, the YM2151, the disk controller,
+  the serial chip with the mouse, the clock, and ADPCM sound
+- [ ] What memory and video memory make the processor wait
+- [ ] Pictures that change in the middle of a line
+- [ ] Hard disks: SASI, and SCSI with the later models' ROMs. The XVI, the Compact and the 68030
+- [ ] MIDI
 
 ## How the hardware is decided
 

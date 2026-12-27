@@ -1,9 +1,10 @@
 # arqM68K
 
-An emulator of the Commodore Amiga and the Atari ST, for ARM and x86 handhelds and desktops: a libretro core and a
-standalone app. One core for every Amiga, with the machine as a setting. The Sharp X68000 is to follow. The Amiga 500, 500+, 600, 1200, 3000 and
+An emulator of the Commodore Amiga, the Atari ST and the Sharp X68000, for ARM and x86 handhelds and desktops: a libretro core
+and a standalone app. One core for all of them, with the machine as a setting. The Amiga 500, 500+, 600, 1200, 3000 and
 4000/030 run games from floppy disks (.adf, .ipf), the 600, 1200, 3000 and 4000 hard-disk games (.lha), and the CDTV
-and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST, which is new here, runs games from floppy disks (.ipf, .st, .msa).
+and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST runs games from floppy disks (.ipf, .st, .msa),
+and so does the X68000, which is new here (.dim, .xdf, .hdm, .d88).
 
 ## System ROMs
 
@@ -17,6 +18,9 @@ The CD32 has two: `kick40060.CD32` and its extended ROM, `kick40060.CD32.ext`. S
 The Atari ST needs its TOS: version 1.00, 1.02 or 1.04, known by its contents too. 1.02 suits the most games. The STE
 needs its own, 1.06 or 1.62, or 2.06, which any of them can have.
 
+The X68000 needs `iplrom.dat`, its ROM, and `cgrom.dat`, its characters, in the system folder or in a folder `keropi` there.
+They have to be the first models' (the X68000, ACE, EXPERT and PRO).
+
 ## The Atari ST
 
 A disk that says it's an Atari ST's starts one by itself. Many games start from their disk; the others open on the ST's
@@ -25,6 +29,16 @@ desktop, where the game's program has to be double-clicked. With TOS 1.04 in the
 
 The model is an option too: the ST, the Mega ST with its blitter and clock, or the STE with its 4,096 colours, scrolling, blitter and
 sampled sound. Still missing are the STE's extra controller ports and its tone controls, and hard disks.
+
+## The Sharp X68000
+
+An X68000 disk starts one by itself, with a second disk in its second drive if there is one (an .m3u lists them). Some games
+have more than two: when one asks for another, the frontend's disk control changes the disk in the first drive. Many smaller programs
+stop at the system's prompt, and are started by typing their name. The options have the memory (2 MB, which most games
+want at the most, up to 12) and the processor's speed. The settings the machine keeps on a battery are the game's .srm.
+
+A is the first button and B the second. Hard disks, MIDI and the later models with a SCSI disk aren't there yet, and pictures that change
+in the middle of a line aren't exact.
 
 ## Hard-disk games
 
@@ -70,7 +84,7 @@ This makes `arq_m68k_libretro.so`. `-DARQ_M68K_APP=ON` builds the app too.
 ## Testing
 
 - `amirun` runs the machine without a screen and prints checksums (`tests/amirun.c` lists what it can do).
-- `strun` does the same with the Atari ST.
+- `strun` does the same with the Atari ST, and `x68run` with the X68000.
 - `amitest` checks the machine on a small program made in the test.
 - `coretest` drives the libretro core and checks that save states replay exactly.
 
