@@ -37,7 +37,8 @@ have more than two: when one asks for another, the frontend's disk control chang
 stop at the system's prompt, and are started by typing their name. The options have the memory (2 MB, which most games
 want at the most, up to 12) and the processor's speed. The settings the machine keeps on a battery are the game's .srm.
 
-An .hdf is a hard disk the machine starts from, by itself and with no floppies. The image isn't changed: what's written on it goes into a
+An .hdf is a hard disk the machine starts from, by itself; an .m3u can list it with
+floppies, and then the machine starts from the first of those. The image isn't changed: what's written on it goes into a
 file .hdsaves in the save folder.
 
 A is the first button and B the second. MIDI and the later models with a SCSI disk (.hds) aren't there yet, and pictures that change

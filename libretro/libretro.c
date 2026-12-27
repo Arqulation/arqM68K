@@ -607,13 +607,43 @@ static bool look(const struct retro_game_info* game, const struct Computer* comp
 	return disksOpen(environ_cb, logger, game, &how) && looked;
 }
 
+// The hard disk a game is, or that its playlist has beside the floppies: false if there's none
+static bool hardIn(const struct retro_game_info* game, char* path, size_t size) {
+	path[0] = 0;
+	if (!game || !game->path) {
+		return false;
+	}
+	if (arqHasExtension(game->path, "hdf")) {
+		snprintf(path, size, "%s", game->path);
+	} else if (arqHasExtension(game->path, "m3u")) {
+		size_t length = 0;
+		char* const list = (char*) arqReadFile(game->path, &length);
+		for (char* line = list; line && *line && !path[0];) {
+			size_t const n = strcspn(line, "\r\n");
+			char* const next = line + n + (line[n] != 0);
+			line[n] = 0;
+			line += !strncmp(line, "\xEF\xBB\xBF", 3) ? 3 : 0;
+			line[strcspn(line, "|")] = 0;
+			if (*line != '#' && arqHasExtension(line, "hdf")) {
+				int const folder = path_is_absolute(line) ? 0 : (int) (path_basename(game->path) - game->path);
+				int const whole = snprintf(path, size, "%.*s%s", folder, game->path, line);
+				path[0] = whole > 0 && (size_t) whole < size ? path[0] : 0;
+			}
+			line = next;
+		}
+		free(list);
+	}
+	return path[0];
+}
+
 // Which a game's disk is for, or was asked for with one that doesn't say, or with none: NULL for an Amiga
 static const struct Computer* computerFor(const struct retro_game_info* game) {
 	bool const asked = optionIs(environ_cb, "arq_m68k_model", "st"), askedSharp = optionIs(environ_cb, "arq_m68k_model", "x68000");
 	if (!game || !game->path || arqHasExtension(game->path, "lha") || cdsIs(game->path)) {
 		return game ? NULL : asked ? &atari : askedSharp ? &sharp : NULL;
 	}
-	if (arqHasExtension(game->path, "hdf")) {
+	char hard[4096];
+	if (hardIn(game, hard, sizeof(hard))) {
 		return &sharp;
 	}
 	const struct Computer* found = NULL;
@@ -641,8 +671,10 @@ static bool loadOther(const struct retro_game_info* game) {
 		other = NULL;
 		return false;
 	}
-	bool const hard = game && game->path && arqHasExtension(game->path, "hdf");
-	if (hard && !other->hard(environ_cb, logger, game)) {
+	char hard[4096];
+	bool const alone = game && game->path && arqHasExtension(game->path, "hdf");
+	struct retro_game_info const beside = { .path = hard };
+	if (hardIn(game, hard, sizeof(hard)) && !other->hard(environ_cb, logger, alone ? game : &beside)) {
 		other->stop();
 		other = NULL;
 		return false;
@@ -650,8 +682,8 @@ static bool loadOther(const struct retro_game_info* game) {
 	size_t blankSize;
 	const uint8_t* const blank = other->blank(&blankSize);
 	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putOther, .kind = other->disks,
-		.blank = blank, .blankSize = blankSize, .more = other->drives(environ_cb) - 1, .insertMore = putMoreOther };
-	if (game && !hard && !disksOpen(environ_cb, logger, game, &how)) {
+		.blank = blank, .blankSize = blankSize, .more = other->drives(environ_cb) - 1, .insertMore = putMoreOther, .others = "hdf" };
+	if (game && !alone && !disksOpen(environ_cb, logger, game, &how) && !hard[0]) {
 		arqLoadError(environ_cb, logger, "arqM68K", "this isn't %s disk it can read", other->disk);
 		other->stop();
 		other = NULL;

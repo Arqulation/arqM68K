@@ -96,8 +96,7 @@ every game of its kind starts and answers input.
   the serial chip with the mouse, the clock, and ADPCM sound
 - [ ] What memory and video memory make the processor wait
 - [ ] Pictures that change in the middle of a line
-- [x] A hard disk on the SASI port
-- [ ] Floppies beside the hard disk
+- [x] A hard disk on the SASI port, with floppies beside it
 - [ ] SCSI disks with the later models' ROMs. The XVI, the Compact and the 68030
 - [ ] MIDI
 
