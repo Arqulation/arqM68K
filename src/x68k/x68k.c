@@ -266,7 +266,9 @@ static void mouseAsked(struct X68* x) {
 	if (u->count && u->count != 0xFF) {
 		return;
 	}
-	uint8_t status = (uint8_t) ((x->input.left ? 2 : 0) | (x->input.right ? 1 : 0));
+	// (Its ROM has bit 0 as the left button, whatever's been printed: it's what its mouse call gives as the left one, and bit 1 opens the
+	// ROM's own keyboard, which is the right button's)
+	uint8_t status = (uint8_t) ((x->input.left ? 1 : 0) | (x->input.right ? 2 : 0));
 	int32_t* const moves[2] = { &u->x, &u->y };
 	for (int i = 0; i < 2; i++) {
 		int32_t const v = *moves[i];

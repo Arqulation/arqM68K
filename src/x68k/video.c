@@ -225,7 +225,8 @@ static inline uint16_t mix(uint16_t a, uint16_t b) {
 }
 
 static inline uint16_t direct(const struct X68State* m, unsigned code) {
-	uint16_t const low = m->graphicPalette[code >> 1 & 0x7E], high = m->graphicPalette[(code >> 9 & 0x7E) | 1];
+	// Each half of the code picks a byte of the palette: the low halves have the even words, the high ones the odd
+	uint16_t const low = m->graphicPalette[code & 0xFE], high = m->graphicPalette[(code >> 8 & 0xFE) | 1];
 	return (uint16_t) ((code & 0x100 ? high & 0xFF : high >> 8) << 8 | (code & 1 ? low & 0xFF : low >> 8));
 }
 
