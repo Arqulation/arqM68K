@@ -86,7 +86,7 @@ static bool start(retro_environment_t environ, retro_log_printf_t log, int64_t t
 	return true;
 }
 
-static void stop(void) {}
+static void stop(void) { x68VideoEnd(); }
 static void reset(void) { x68Reset(&x68); }
 static void insert(unsigned drive, struct ArqDisk* disk) {
 	if (drive < 2) {

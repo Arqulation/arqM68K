@@ -732,6 +732,7 @@ void x68RunFrame(struct X68* x) {
 	keysNow(x);
 	x68CpuRun();
 	soundRun(x);
+	x68VideoDrawn();
 }
 
 double x68Fps(const struct X68* x) {

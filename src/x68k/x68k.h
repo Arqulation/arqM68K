@@ -74,6 +74,7 @@ struct X68 {
 	uint32_t ramSize;            // 1 to 12 MB: set before power
 	struct ArqDisk* disks[2];    // as they were put in: one that's been ejected isn't in drives until it's back
 	struct Upd765Drives drives;  // the disks in, and their holes
+	bool alone;                  // draws on the machine's own core, not on a second one
 	int64_t startTime;           // the clock's at power, seconds since 2000 began
 	struct X68Input input;
 	uint16_t ipl[X68_IPL_SIZE / 2], font[X68_FONT_SIZE / 2];
@@ -169,6 +170,8 @@ int x68Acknowledge(struct X68* x, int level);                // its vector
 
 void x68VideoPower(struct X68* x);
 void x68VideoRun(struct X68* x);                             // brings the beam to the clock
+void x68VideoDrawn(void);                                 // waits till every line so far is in the picture
+void x68VideoEnd(void);                                   // and lets the second core go
 uint16_t x68VideoRead(struct X68* x, uint32_t address);
 void x68VideoWrite(struct X68* x, uint32_t address, uint16_t v, bool upper, bool lower);
 void x68Pins(struct X68* x, uint8_t set, uint8_t clear);     // the 68901's

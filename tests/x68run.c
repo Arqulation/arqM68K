@@ -107,6 +107,7 @@ int main(int argc, char** argv) {
 		printf("not its ROMs\n");
 		return 1;
 	}
+	x68.alone = getenv("ALONE");
 	x68.hz = getenv("FAST") ? 16666667 : 10000000;
 	x68.ramSize = (uint32_t) (getenv("RAM") ? atoi(getenv("RAM")) : 2) << 20;
 	if (getenv("SRAM")) {

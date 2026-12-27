@@ -6,6 +6,7 @@
 // video controller that puts them together. A line is drawn when its display begins, with the registers as they are then.
 #include "x68k.h"
 
+#include <pthread.h>
 #include <string.h>
 
 enum { PIN_SHOWN = 0x10, PIN_RASTER = 0x40, PIN_SYNC = 0x80 };
@@ -58,9 +59,42 @@ static void clearLine(struct X68* x, unsigned y) {
 
 // --- Sprites and backgrounds: a line of color codes, 0 where there's nothing
 
-static inline unsigned pattern8(const struct X68* x, unsigned tile, unsigned px, unsigned py) {
-	uint16_t const w = x->patterns[(tile * 16 + py * 2 + (px >> 2)) & 16383];
-	return w >> ((3 - (px & 3)) * 4) & 15;
+// All that a line's dots are made of. Drawn at once it points into the machine; drawn by the second core, at its own copies.
+struct Line {
+	uint32_t* out;
+	const uint32_t* colors;
+	int width;
+	unsigned y;
+	uint16_t crtc[24], video[3];
+	bool spritesOn;
+	const uint16_t* graphicPalette;
+	const uint16_t* textPalette;
+	const uint16_t* text[4];     // each plane's row
+	const uint16_t* pages[4];    // each page's row; for one page of 1024 by 1024, the first is all of it
+	uint8_t spriteRoom[X68_WIDTH + 32];
+	uint16_t graphicPaletteCopy[256], textPaletteCopy[256], textCopy[4][64], pagesCopy[4][512];
+};
+
+// The lines of codes have room on both sides, so that what's half outside needs no care
+enum { MARGIN = 16 };
+
+// A tile's eight dots on a line, a byte each with the leftmost first (these machines are all little-endian)
+static inline uint64_t dotsOf(const struct X68* x, unsigned tile, unsigned row, bool flipped) {
+	const uint16_t* const p = &x->patterns[(tile * 16 + row * 2) & 16383];
+	uint64_t v = (uint64_t) p[0] << 16 | p[1];
+	v = (v | v << 16) & 0x0000FFFF0000FFFF;
+	v = (v | v << 8) & 0x00FF00FF00FF00FF;
+	v = (v | v << 4) & 0x0F0F0F0F0F0F0F0F;
+	return flipped ? v : __builtin_bswap64(v);
+}
+
+// They go on the line where they aren't 0
+static inline void putDots(uint8_t* to, uint64_t dots, unsigned color) {
+	uint64_t was;
+	uint64_t const mask = ((dots + 0x7F7F7F7F7F7F7F7F) >> 7 & 0x0101010101010101) * 255;
+	memcpy(&was, to, 8);
+	was = (was & ~mask) | ((dots | color * 0x0101010101010101) & mask);
+	memcpy(to, &was, 8);
 }
 
 static void background(const struct X68* x, uint8_t* line, int width, int n, unsigned y) {
@@ -76,17 +110,9 @@ static void background(const struct X68* x, uint8_t* line, int width, int n, uns
 		for (unsigned i = 0; i < size; i += 8) {
 			unsigned const column = e & 0x4000 ? size - 8 - i : i;
 			unsigned const tile = big ? (e & 0xFFu) * 4 + (column >> 3) * 2 + (row >> 3) : e & 0xFFu;
-			const uint16_t* const p = &x->patterns[(tile * 16 + (row & 7) * 2) & 16383];
-			uint32_t const dots = (uint32_t) p[0] << 16 | p[1];
-			if (!dots) {
-				continue;
-			}
-			for (int d = 0; d < 8; d++) {
-				int const to = at + (int) i + d;
-				unsigned const dot = dots >> ((e & 0x4000 ? d : 7 - d) * 4) & 15;
-				if (dot && to >= 0 && to < width) {
-					line[to] = (uint8_t) (color | dot);
-				}
+			uint64_t const dots = dotsOf(x, tile, row & 7, e & 0x4000);
+			if (dots && at + (int) i < width) {
+				putDots(line + at + i, dots, color);
 			}
 		}
 	}
@@ -104,17 +130,12 @@ static void spritesOf(const struct X68* x, uint8_t* line, int width, unsigned le
 		unsigned down = (y + 16 - (s[1] & 1023)) & 1023;
 		down = s[2] & 0x8000 ? 15 - down : down;
 		unsigned const color = s[2] >> 4 & 0xF0, tile = (s[2] & 0xFFu) * 4;
-		for (int d = 0; d < 16; d++) {
-			int const to = at + d;
-			if (to < 0 || to >= width) {
-				continue;
-			}
-			unsigned const across16 = (unsigned) (s[2] & 0x4000 ? 15 - d : d);
-			unsigned const dot = pattern8(x, tile + (across16 >> 3) * 2 + (down >> 3), across16 & 7, down & 7);
-			if (dot) {
-				line[to] = (uint8_t) (color | dot);
-			}
+		if (at <= -16 || at >= width) {
+			continue;
 		}
+		bool const flipped = s[2] & 0x4000;
+		putDots(line + at, dotsOf(x, tile + (flipped ? 2 : 0) + (down >> 3), down & 7, flipped), color);
+		putDots(line + at + 8, dotsOf(x, tile + (flipped ? 0 : 2) + (down >> 3), down & 7, flipped), color);
 	}
 }
 
@@ -156,19 +177,14 @@ static bool spriteLine(const struct X68* x, uint8_t* line, int width, unsigned y
 
 // --- Text
 
-static uint32_t spread[256];     // a byte's bits, one to a nibble: the first dot's in the top
-static void textLine(const struct X68* x, uint8_t* line, int width, unsigned y) {
-	const struct X68State* const m = &x->m;
-	unsigned const row = ((m->crtc[11] + y) & 1023) << 6, scroll = m->crtc[10] & 1023;
+static uint64_t spread[256];     // a byte's bits, one to a byte: the leftmost dot's first
+static void textLine(const struct Line* m, uint8_t* line, int width) {
+	unsigned const scroll = m->crtc[10] & 1023;
 	for (int at = -(int) (scroll & 7), n = (int) (scroll >> 3); at < width; at += 8, n++) {
-		unsigned const word = row | (n >> 1 & 63), by = n & 1 ? 0 : 8;
-		uint32_t const dots = spread[x->text[0][word] >> by & 255] | spread[x->text[1][word] >> by & 255] << 1 | spread[x->text[2][word] >> by & 255] << 2 |
-			spread[x->text[3][word] >> by & 255] << 3;
-		for (int d = 0; d < 8; d++) {
-			if (at + d >= 0 && at + d < width) {
-				line[at + d] = (uint8_t) (dots >> ((7 - d) * 4) & 15);
-			}
-		}
+		unsigned const word = n >> 1 & 63, by = n & 1 ? 0 : 8;
+		uint64_t const dots = spread[m->text[0][word] >> by & 255] | spread[m->text[1][word] >> by & 255] << 1 | spread[m->text[2][word] >> by & 255] << 2 |
+			spread[m->text[3][word] >> by & 255] << 3;
+		memcpy(line + at, &dots, 8);
 	}
 }
 
@@ -189,17 +205,16 @@ static void gather(uint16_t* restrict out, const uint16_t* restrict from, int co
 	}
 }
 
-static void pagesOf(const struct X68* x, struct Pages* p, int width, unsigned y) {
-	const struct X68State* const m = &x->m;
+static void pagesOf(const struct Line* m, struct Pages* p, int width) {
 	unsigned const order = m->video[1] & 0xFF, shown = m->video[2];
 	if (m->video[0] & 4) {
 		// One of 1024 by 1024, its quarters the four pages
 		p->count = 1;
 		p->on[0] = shown & 0x10;
-		unsigned const row = (m->crtc[13] + y) & 1023, first = m->crtc[12];
+		unsigned const row = (m->crtc[13] + m->y) & 1023, first = m->crtc[12];
 		for (int i = 0; p->on[0] && i < width; i++) {
 			unsigned const column = (first + (unsigned) i) & 1023, quarter = (row >> 9) * 2 + (column >> 9);
-			p->codes[0][i] = x->graphics[(row & 511) << 9 | (column & 511)] >> ((order >> (quarter * 2) & 3) * 4) & 15;
+			p->codes[0][i] = m->pages[0][column & 511] >> ((order >> (quarter * 2) & 3) * 4) & 15;
 		}
 		return;
 	}
@@ -218,7 +233,7 @@ static void pagesOf(const struct X68* x, struct Pages* p, int width, unsigned y)
 		}
 		for (unsigned part = 0; part < (plain ? 1 : each); part++) {
 			unsigned const page = order >> ((n * (int) each + (int) part) * 2) & 3;
-			const uint16_t* const row = &x->graphics[((m->crtc[13 + page * 2] + y) & 511) << 9];
+			const uint16_t* const row = m->pages[page];
 			unsigned column = m->crtc[12 + page * 2] & 511;
 			for (int i = 0; i < width; column = 0) {
 				int const run = width - i < 512 - (int) column ? width - i : 512 - (int) column;
@@ -237,23 +252,84 @@ static inline uint16_t mix(uint16_t a, uint16_t b) {
 	return (uint16_t) ((((a & b) & 0xFFFE) + (((a ^ b) & 0xF7BC) >> 1)) & 0xFFFE) | (b & 1);
 }
 
-static inline uint16_t direct(const struct X68State* m, unsigned code) {
+static inline uint16_t direct(const struct Line* m, unsigned code) {
 	// Each half of the code picks a byte of the palette: the low halves have the even words, the high ones the odd
 	uint16_t const low = m->graphicPalette[code & 0xFE], high = m->graphicPalette[(code >> 8 & 0xFE) | 1];
 	return (uint16_t) ((code & 0x100 ? high & 0xFF : high >> 8) << 8 | (code & 1 ? low & 0xFF : low >> 8));
 }
 
-static void drawLine(struct X68* x, uint32_t* out, int width, unsigned y) {
-	const struct X68State* const m = &x->m;
-	static uint8_t text[X68_WIDTH], sprites[X68_WIDTH];
+// A line without any of the ways to mix colors: each layer's colors, 0 where it's seen through, and then the front one of each dot
+static void plainLine(const struct Line* m, uint32_t* restrict out, int width, const uint8_t* text, const uint8_t* sprites, const struct Pages* pages, const int* front, int fronts) {
+	static uint16_t t[X68_WIDTH], s[X68_WIDTH], g[X68_WIDTH];
+	unsigned const order = m->video[1], graphicAt = order >> 8 & 3, textAt = order >> 10 & 3, spriteAt = order >> 12 & 3;
+	if (fronts) {
+		memset(g, 0, (size_t) width * sizeof(g[0]));
+	}
+	for (int n = fronts - 1; n >= 0; n--) {
+		const uint16_t* const codes = pages->codes[front[n]];
+		if (pages->direct) {
+			for (int i = 0; i < width; i++) {
+				g[i] = codes[i] ? direct(m, codes[i]) : 0;
+			}
+		} else {
+			for (int i = 0; i < width; i++) {
+				uint16_t const color = codes[i] ? m->graphicPalette[codes[i]] : 0;
+				g[i] = color ? color : g[i];
+			}
+		}
+	}
+	for (int i = 0; text && i < width; i++) {
+		t[i] = text[i] ? m->textPalette[text[i]] : 0;
+	}
+	for (int i = 0; sprites && i < width; i++) {
+		s[i] = sprites[i] ? m->textPalette[sprites[i]] : 0;
+	}
+	// (All ones or all zeros, for the compiler to do many dots at once)
+	uint16_t const spriteFirst = spriteAt < textAt ? 0xFFFF : 0, overText = graphicAt <= textAt ? 0xFFFF : 0, overSprite = graphicAt < spriteAt ? 0xFFFF : 0, back = m->textPalette[0];
+	static uint16_t shown[X68_WIDTH];
+	if (text && sprites) {
+		for (int i = 0; i < width; i++) {
+			uint16_t const isSprite = (s[i] ? 0xFFFF : 0) & (spriteFirst | (t[i] ? 0 : 0xFFFF));
+			uint16_t const over = (isSprite & overSprite) | ((uint16_t) ~isSprite & overText);
+			uint16_t const front2 = (isSprite & s[i]) | ((uint16_t) ~isSprite & t[i]), graphic = fronts ? g[i] : 0;
+			uint16_t const below = graphic ? graphic : back, first = front2 ? front2 : below;
+			shown[i] = over && graphic ? graphic : first;
+		}
+	} else if (text || sprites) {
+		const uint16_t* const layer = text ? t : s;
+		uint16_t const over = text ? overText : overSprite;
+		for (int i = 0; i < width; i++) {
+			uint16_t const graphic = fronts ? g[i] : 0, below = graphic ? graphic : back, first = layer[i] ? layer[i] : below;
+			shown[i] = over && graphic ? graphic : first;
+		}
+	} else if (fronts) {
+		for (int i = 0; i < width; i++) {
+			shown[i] = g[i] ? g[i] : back;
+		}
+	} else {
+		for (int i = 0; i < width; i++) {
+			shown[i] = back;
+		}
+	}
+	for (int i = 0; i < width; i++) {
+		out[i] = m->colors[shown[i]];
+	}
+}
+
+static void drawLine(const struct Line* m) {
+	static uint8_t textRoom[X68_WIDTH + 2 * MARGIN];
+	uint8_t* const text = textRoom + MARGIN;
+	const uint8_t* const sprites = m->spriteRoom + MARGIN;
+	uint32_t* const out = m->out;
+	int const width = m->width;
 	static struct Pages pages;
 	uint16_t const order = m->video[1], how = m->video[2];
-	bool const textOn = how & 0x20, spritesOn = how & 0x40 && spriteLine(x, sprites, width, y);
+	bool const textOn = how & 0x20, spritesOn = m->spritesOn;
 	if (textOn) {
-		textLine(x, text, width, y);
+		textLine(m, text, width);
 	}
 	pages.count = 0, pages.direct = false;
-	pagesOf(x, &pages, width, y);
+	pagesOf(m, &pages, width);
 	int front[4], fronts = 0;
 	for (int n = 0; n < pages.count; n++) {
 		if (pages.on[n]) {
@@ -265,6 +341,10 @@ static void drawLine(struct X68* x, uint32_t* out, int width, unsigned y) {
 	bool const halfPage = half && how & 0x200 && !(how & 0x4000), halfText = half && how & 0x100 && !(how & 0x4000);
 	bool const spriteFirst = spriteAt < textAt;
 	bool const graphicOverText = graphicAt <= textAt, graphicOverSprite = graphicAt < spriteAt;
+	if (!special && !half) {
+		plainLine(m, out, width, textOn ? text : NULL, spritesOn ? sprites : NULL, &pages, front, fronts);
+		return;
+	}
 	for (int i = 0; i < width; i++) {
 		// The front of the text and the sprites, and which of them it is
 		// (What's seen through is code 0, and any whose color is 0: programs keep what they load in the text's fourth plane)
@@ -311,7 +391,124 @@ static void drawLine(struct X68* x, uint32_t* out, int width, unsigned y) {
 		} else if (!have) {
 			color = m->textPalette[0];
 		}
-		out[i] = x->colors[color];
+		out[i] = m->colors[color];
+	}
+}
+
+// --- The second core
+
+enum { LINES = 32, GIVE = 8 };
+static struct {
+	pthread_t thread;
+	pthread_mutex_t lock;
+	pthread_cond_t work, back;
+	unsigned given, done;        // under the lock
+	unsigned put, free;          // the machine's own: how many it has filled, and how many it may
+	bool started, failed, quit;
+	struct Line lines[LINES];
+} second = { .lock = PTHREAD_MUTEX_INITIALIZER, .work = PTHREAD_COND_INITIALIZER, .back = PTHREAD_COND_INITIALIZER };
+
+static void* secondRun(void* unused) {
+	(void) unused;
+	pthread_mutex_lock(&second.lock);
+	for (;;) {
+		while (second.given == second.done && !second.quit) {
+			pthread_cond_wait(&second.work, &second.lock);
+		}
+		if (second.quit) {
+			break;
+		}
+		unsigned const from = second.done, to = second.given;
+		pthread_mutex_unlock(&second.lock);
+		for (unsigned n = from; n != to; n++) {
+			drawLine(&second.lines[n % LINES]);
+		}
+		pthread_mutex_lock(&second.lock);
+		second.done = to;
+		pthread_cond_signal(&second.back);
+	}
+	pthread_mutex_unlock(&second.lock);
+	return NULL;
+}
+
+// Hands over what's been put, and waits till no more than so many lines are left to draw
+static void secondWait(unsigned most) {
+	pthread_mutex_lock(&second.lock);
+	if (second.given != second.put) {
+		second.given = second.put;
+		pthread_cond_signal(&second.work);
+	}
+	while (second.put - second.done > most) {
+		pthread_cond_wait(&second.back, &second.lock);
+	}
+	second.free = second.done + LINES;
+	pthread_mutex_unlock(&second.lock);
+}
+
+void x68VideoDrawn(void) {
+	if (second.started && second.put != second.free - LINES) {
+		secondWait(0);
+	}
+}
+
+void x68VideoEnd(void) {
+	if (second.started) {
+		secondWait(0);
+		pthread_mutex_lock(&second.lock);
+		second.quit = true;
+		pthread_cond_signal(&second.work);
+		pthread_mutex_unlock(&second.lock);
+		pthread_join(second.thread, NULL);
+		second.started = false;
+	}
+}
+
+static bool secondThere(const struct X68* x) {
+	if (x->alone || second.failed) {
+		return false;
+	}
+	if (!second.started) {
+		second.given = second.done = second.put = 0;
+		second.free = LINES;
+		second.quit = false;
+		second.failed = pthread_create(&second.thread, NULL, secondRun, NULL);
+		second.started = !second.failed;
+	}
+	return second.started;
+}
+
+static const uint16_t* kept(uint16_t* copy, const uint16_t* from, size_t count, bool own) {
+	if (!own) {
+		return from;
+	}
+	memcpy(copy, from, count * sizeof(uint16_t));
+	return copy;
+}
+
+static void fill(const struct X68* x, struct Line* l, uint32_t* out, int width, unsigned y, bool own) {
+	const struct X68State* const m = &x->m;
+	l->out = out, l->colors = x->colors, l->width = width, l->y = y;
+	memcpy(l->crtc, m->crtc, sizeof(l->crtc));
+	memcpy(l->video, m->video, sizeof(l->video));
+	l->spritesOn = m->video[2] & 0x40 && spriteLine(x, l->spriteRoom + MARGIN, width, y);
+	l->graphicPalette = kept(l->graphicPaletteCopy, m->graphicPalette, 256, own);
+	l->textPalette = kept(l->textPaletteCopy, m->textPalette, 256, own);
+	if (m->video[2] & 0x20) {
+		unsigned const row = ((m->crtc[11] + y) & 1023) << 6;
+		for (int n = 0; n < 4; n++) {
+			l->text[n] = kept(l->textCopy[n], &x->text[n][row], 64, own);
+		}
+	}
+	if (m->video[2] & 0x1F) {
+		unsigned const pages = m->video[0] & 4 ? 1 : 4;
+		for (unsigned n = 0; n < pages; n++) {
+			unsigned const row = (m->crtc[13 + n * 2] + y) & 511;
+			unsigned same = 0;
+			while (same < n && ((m->crtc[13 + same * 2] + y) & 511) != row) {
+				same++;
+			}
+			l->pages[n] = same < n ? l->pages[same] : kept(l->pagesCopy[n], &x->graphics[row << 9], 512, own);
+		}
 	}
 }
 
@@ -344,12 +541,25 @@ static void showLine(struct X68* x) {
 	}
 	width = width < X68_WIDTH ? width : X68_WIDTH;
 	if (x->colorsStale) {
+		x68VideoDrawn();
 		colorsNow(x);
 	}
 	x->nextWidth = width > x->nextWidth ? width : x->nextWidth;
 	x->nextHeight = (int) row + 1 > x->nextHeight ? (int) row + 1 : x->nextHeight;
 	uint32_t* const out = &x->picture[row * X68_WIDTH];
-	drawLine(x, out, width, row);
+	if (secondThere(x)) {
+		if (second.put == second.free) {
+			secondWait(LINES / 2);
+		}
+		fill(x, &second.lines[second.put % LINES], out, width, row, true);
+		if (++second.put - second.given >= GIVE) {
+			secondWait(LINES);
+		}
+	} else {
+		static struct Line line;
+		fill(x, &line, out, width, row, false);
+		drawLine(&line);
+	}
 	if (m->clearing) {
 		clearLine(x, row);
 	}
@@ -557,7 +767,7 @@ void x68VideoPower(struct X68* x) {
 	for (unsigned i = 0; i < 256; i++) {
 		spread[i] = 0;
 		for (int b = 0; b < 8; b++) {
-			spread[i] |= (uint32_t) (i >> b & 1) << (b * 4);
+			spread[i] |= (uint64_t) (i >> b & 1) << ((7 - b) * 8);
 		}
 	}
 }
