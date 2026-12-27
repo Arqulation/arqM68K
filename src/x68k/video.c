@@ -181,6 +181,14 @@ struct Pages {
 	bool on[4];
 };
 
+// A page's four bits of each dot, where they belong in the code
+static void gather(uint16_t* restrict out, const uint16_t* restrict from, int count, unsigned at, unsigned to, bool more) {
+	uint16_t const keep = more ? 0xFFFF : 0;
+	for (int i = 0; i < count; i++) {
+		out[i] = (uint16_t) ((out[i] & keep) | ((from[i] >> at & 15) << to));
+	}
+}
+
 static void pagesOf(const struct X68* x, struct Pages* p, int width, unsigned y) {
 	const struct X68State* const m = &x->m;
 	unsigned const order = m->video[1] & 0xFF, shown = m->video[2];
@@ -212,9 +220,14 @@ static void pagesOf(const struct X68* x, struct Pages* p, int width, unsigned y)
 			unsigned const page = order >> ((n * (int) each + (int) part) * 2) & 3;
 			const uint16_t* const row = &x->graphics[((m->crtc[13 + page * 2] + y) & 511) << 9];
 			unsigned column = m->crtc[12 + page * 2] & 511;
-			for (int i = 0; i < width; i++, column = (column + 1) & 511) {
-				uint16_t const v = plain ? row[column] : (uint16_t) ((row[column] >> (page * 4) & 15) << (part * 4));
-				out[i] = part ? out[i] | v : v;
+			for (int i = 0; i < width; column = 0) {
+				int const run = width - i < 512 - (int) column ? width - i : 512 - (int) column;
+				if (plain) {
+					memcpy(out + i, row + column, (size_t) run * sizeof(uint16_t));
+				} else {
+					gather(out + i, row + column, run, page * 4, part * 4, part != 0);
+				}
+				i += run;
 			}
 		}
 	}
@@ -239,7 +252,7 @@ static void drawLine(struct X68* x, uint32_t* out, int width, unsigned y) {
 	if (textOn) {
 		textLine(x, text, width, y);
 	}
-	pages = (struct Pages) { .count = 0 };
+	pages.count = 0, pages.direct = false;
 	pagesOf(x, &pages, width, y);
 	int front[4], fronts = 0;
 	for (int n = 0; n < pages.count; n++) {
