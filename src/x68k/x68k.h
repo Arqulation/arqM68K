@@ -69,10 +69,35 @@ struct X68Adpcm {
 	uint64_t at;                 // when the next sample's made, in 65536ths of a clock
 };
 
+// The hard disk's in memory, the caller's: whole sectors of 256 bytes. What's written is kept apart from it, for the save states to have;
+// past so many sectors it goes on the disk itself, with a bit set for each
+enum { X68_KEPT = 4096, X68_HARD_SECTOR = 256 };
+struct X68Hard {
+	uint8_t* data;
+	uint8_t* over;               // the bits
+	uint32_t sectors;
+	uint32_t writes;             // how many there have been
+	struct X68Kept {
+		uint64_t disk;           // which it is, for the states
+		uint32_t count;
+		uint32_t at[X68_KEPT];
+		uint8_t data[X68_KEPT][X68_HARD_SECTOR];
+	} kept;
+};
+
+struct X68Sasi {
+	uint64_t readyAt;            // in the processor's clocks
+	uint32_t sector, left;
+	uint16_t at, length;
+	uint8_t phase, ready, started, status;
+	uint8_t command[6], sense[4], buffer[256];
+};
+
 struct X68 {
 	uint32_t hz;                 // the processor's clock, 10000000 or 16666667: set before power
 	uint32_t ramSize;            // 1 to 12 MB: set before power
 	struct ArqDisk* disks[2];    // as they were put in: one that's been ejected isn't in drives until it's back
+	struct X68Hard hard;             // on the SASI port: set before power
 	struct Upd765Drives drives;  // the disks in, and their holes
 	bool alone;                  // draws on the machine's own core, not on a second one
 	int64_t startTime;           // the clock's at power, seconds since 2000 began
@@ -112,7 +137,8 @@ struct X68 {
 		struct Upd765 fdc;
 		uint64_t fdcAt;          // in nanoseconds
 		uint64_t backAt[2];      // when an ejected disk is put back; 0 for one that's in
-		uint8_t fdcLine, ioWaiting, ioMask, ioVector, driveControl, driveSelect;
+		uint8_t fdcLine, sasiLine, ioWaiting, ioMask, ioVector, driveControl, driveSelect;
+		struct X68Sasi sasi;
 		struct X68Scc scc;
 		struct X68Mouse mouse;
 		struct X68Keyboard keyboard;
@@ -185,6 +211,12 @@ int x68DmaVector(struct X68* x, bool take);                  // -1 when no chann
 // The DMA controller's accesses: false where nothing answers
 bool x68BusGet(struct X68* x, uint32_t address, uint16_t* v, bool upper, bool lower);
 bool x68BusPut(struct X68* x, uint32_t address, uint16_t v, bool upper, bool lower);
+void x68SasiRun(struct X68* x);
+const uint8_t* x68HardSector(const struct X68* x, uint32_t sector);
+void x68HardStore(struct X68* x, uint32_t sector, const uint8_t* data);
+uint8_t x68SasiRead(struct X68* x, unsigned reg);
+void x68SasiWrite(struct X68* x, unsigned reg, uint8_t v);
+void x68SasiLine(struct X68* x, bool asks);                  // its interrupt
 void x68DiskEnds(struct X68* x);                             // the DMA controller's done with the floppy's block
 
 #endif

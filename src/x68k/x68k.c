@@ -16,7 +16,7 @@ static void opmPins(unsigned pins);
 enum { MFP_HZ = 4000000, OPM_HZ = 4000000, OPM_SAMPLE = 64 };
 enum { PIN_ALARM = 0x01, PIN_EXPANSION = 0x02, PIN_POWER = 0x04, PIN_FM = 0x08, PIN_SHOWN = 0x10, PIN_NONE = 0x20, PIN_RASTER = 0x40, PIN_SYNC = 0x80 };
 enum { FDC_EXECUTION = 1 };     // (its phase, in upd765.c)
-enum { IO_FDC = 0x80, IO_FDD = 0x40, IO_PRINTER = 0x20 };
+enum { IO_FDC = 0x80, IO_FDD = 0x40, IO_PRINTER = 0x20, IO_HARD = 0x10 };
 
 static struct X68* machine;     // for the sound chip's pins
 
@@ -148,6 +148,17 @@ static void diskLines(struct X68* x) {
 		m->ioWaiting &= (uint8_t) ~IO_FDC;
 	}
 	m->fdcLine = line;
+}
+
+void x68SasiLine(struct X68* x, bool asks) {
+	struct X68State* const m = &x->m;
+	if (asks && !m->sasiLine) {
+		m->ioWaiting |= IO_HARD;
+		ioAsks(x);
+	} else if (!asks) {
+		m->ioWaiting &= (uint8_t) ~IO_HARD;
+	}
+	m->sasiLine = asks;
 }
 
 // (In nanoseconds)
@@ -383,7 +394,7 @@ int x68Interrupt(struct X68* x, unsigned mask) {
 	if (mask < 3 && ((m->dma[0].ccr | m->dma[1].ccr | m->dma[2].ccr | m->dma[3].ccr) & 8) && x68DmaVector(x, false) >= 0) {
 		return 3;
 	}
-	static uint8_t const masks[16] = { 0, 0, 0x40, 0x40, 0x80, 0x80, 0xC0, 0xC0, 0, 0, 0x40, 0x40, 0x80, 0x80, 0xC0, 0xC0 };
+	static uint8_t const masks[16] = { 0, 0, 0x40, 0x40, 0x80, 0x80, 0xC0, 0xC0, 0x10, 0x10, 0x50, 0x50, 0x90, 0x90, 0xD0, 0xD0 };
 	return mask < 1 && m->ioWaiting & masks[m->ioMask & 15] ? 1 : 0;
 }
 
@@ -404,8 +415,9 @@ int x68Acknowledge(struct X68* x, int level) {
 	case 3: v = x68DmaVector(x, true); break;
 	case 1: {
 		bool const controller = m->ioWaiting & IO_FDC && m->ioMask & 4;
-		m->ioWaiting &= (uint8_t) ~(controller ? IO_FDC : IO_FDD);
-		v = (m->ioVector & 0xFC) | (controller ? 0 : 1);
+		bool const drives = m->ioWaiting & IO_FDD && m->ioMask & 2;
+		m->ioWaiting &= (uint8_t) ~(controller ? IO_FDC : drives ? IO_FDD : IO_HARD);
+		v = (m->ioVector & 0xFC) | (controller ? 0 : drives ? 1 : 2);
 		break;
 	}
 	default: break;
@@ -454,7 +466,7 @@ static uint8_t portRead(struct X68* x, uint32_t at) {
 			m->next = m->clock;
 			return v;
 		}
-	case 0xE96000 >> 13: return 0;     // no hard disk
+	case 0xE96000 >> 13: return x68SasiRead(x, at >> 1 & 3);
 	case 0xE98000 >> 13: return sccRead(x, at >> 1 & 3);
 	case 0xE9A000 >> 13:
 		switch (at >> 1 & 3) {
@@ -464,7 +476,7 @@ static uint8_t portRead(struct X68* x, uint32_t at) {
 		default: return 0xFF;
 		}
 	case 0xE9C000 >> 13:
-		return at & 2 ? 0xFF : (uint8_t) ((m->fdcLine ? IO_FDC : 0) | (m->ioWaiting & IO_FDD) | IO_PRINTER | m->ioMask);
+		return at & 2 ? 0xFF : (uint8_t) ((m->fdcLine ? IO_FDC : 0) | (m->ioWaiting & IO_FDD) | (m->sasiLine ? IO_HARD : 0) | IO_PRINTER | m->ioMask);
 	default: return 0xFF;
 	}
 }
@@ -550,6 +562,7 @@ static void portWrite(struct X68* x, uint32_t at, uint8_t v) {
 		diskLines(x);
 		m->next = m->clock;
 		break;
+	case 0xE96000 >> 13: x68SasiWrite(x, at >> 1 & 3, v); break;
 	case 0xE98000 >> 13: sccWrite(x, at >> 1 & 3, v); break;
 	case 0xE9A000 >> 13:
 		if ((at >> 1 & 3) == 2) {
@@ -676,6 +689,9 @@ void x68Events(struct X68* x) {
 	soundRun(x);
 	syncMfp(x);
 	diskRun(x);
+	if (m->sasi.phase) {
+		x68SasiRun(x);
+	}
 	for (int i = 0; i < 2; i++) {
 		if (m->backAt[i] && m->clock >= m->backAt[i]) {
 			m->backAt[i] = 0;
@@ -691,6 +707,7 @@ void x68Events(struct X68* x) {
 	uint64_t next = (m->phaseAt >> 16) + 1;
 	next = m->adpcm.playing ? least(next, (m->adpcm.at >> 16) + 1) : next;
 	next = diskWorks(x) ? least(next, m->clock + 80) : next;
+	next = m->sasi.phase && !m->sasi.ready && m->sasi.readyAt > m->clock ? least(next, m->sasi.readyAt) : next;
 	uint32_t const timer = mfpNext(&m->mfp);
 	next = timer != UINT32_MAX ? least(next, mfpClock(x, m->mfpAt + timer)) : next;
 	uint32_t const fm = x68OpmNextTimer(&m->opm);
@@ -702,7 +719,7 @@ void x68Events(struct X68* x) {
 // of its own that says 1 MB, and an owner who fitted more put that right with a program. So: the same table, and what's really fitted.
 // (Not before the first frame, as a frontend puts back what it kept only after it's loaded the game.)
 static void settle(struct X68* x) {
-	enum { WORDS = 46, SIZE_AT = 4, USED = 0x100 / 2 };    // (the ROM copies 91 bytes; the last word's low byte is 0)
+	enum { WORDS = 46, SIZE_AT = 4, HARD_AT = 0x5A / 2, USED = 0x100 / 2 };    // (the ROM copies 91 bytes; the last word's low byte is 0)
 	static const uint16_t mark[4] = { 0x8277, 0x3638, 0x3030, 0x3057 };
 	x->m.settled = true;
 	if (memcmp(x->sram, mark, sizeof(mark)) != 0) {
@@ -719,6 +736,10 @@ static void settle(struct X68* x) {
 	}
 	x->sram[SIZE_AT] = (uint16_t) (x->ramSize >> 16);
 	x->sram[SIZE_AT + 1] = (uint16_t) x->ramSize;
+	// How many hard disks to look for: the table has one, which does no harm without it
+	if (x->hard.data && !(x->sram[HARD_AT] >> 8)) {
+		x->sram[HARD_AT] |= 0x100;
+	}
 }
 
 void x68RunFrame(struct X68* x) {
@@ -848,15 +869,18 @@ struct Header {
 	uint32_t size, ramSize, hz, cpuSize;
 };
 
+// (Its last number goes up when what a state holds changes)
+#define MARK 'a', 'r', 'q', 'X', '6', '8', 0, 2
+
 static size_t bodySize(const struct X68* x) {
-	return sizeof(struct Header) + x68CpuStateSize() + sizeof(x->m) + sizeof(x->sram) + sizeof(x->graphics) + sizeof(x->text) + sizeof(x->patterns) + x->ramSize;
+	return sizeof(struct Header) + x68CpuStateSize() + sizeof(x->m) + sizeof(x->sram) + sizeof(x->graphics) + sizeof(x->text) + sizeof(x->patterns) + x->ramSize + (x->hard.data ? sizeof(x->hard.kept) : 0);
 }
 
 size_t x68StateSize(const struct X68* x) { return bodySize(x); }
 
 bool x68SaveState(const struct X68* x, void* out) {
 	uint8_t* p = out;
-	struct Header const h = { .mark = { 'a', 'r', 'q', 'X', '6', '8', 0, 1 }, .size = (uint32_t) bodySize(x), .ramSize = x->ramSize, .hz = x->hz, .cpuSize = (uint32_t) x68CpuStateSize() };
+	struct Header const h = { .mark = { MARK }, .size = (uint32_t) bodySize(x), .ramSize = x->ramSize, .hz = x->hz, .cpuSize = (uint32_t) x68CpuStateSize() };
 	memcpy(p, &h, sizeof(h)), p += sizeof(h);
 	x68CpuStateSave(p), p += h.cpuSize;
 	memcpy(p, &x->m, sizeof(x->m)), p += sizeof(x->m);
@@ -864,7 +888,10 @@ bool x68SaveState(const struct X68* x, void* out) {
 	memcpy(p, x->graphics, sizeof(x->graphics)), p += sizeof(x->graphics);
 	memcpy(p, x->text, sizeof(x->text)), p += sizeof(x->text);
 	memcpy(p, x->patterns, sizeof(x->patterns)), p += sizeof(x->patterns);
-	memcpy(p, x->ram, x->ramSize);
+	memcpy(p, x->ram, x->ramSize), p += x->ramSize;
+	if (x->hard.data) {
+		memcpy(p, &x->hard.kept, sizeof(x->hard.kept));
+	}
 	return true;
 }
 
@@ -877,7 +904,12 @@ bool x68LoadState(struct X68* x, const void* in, size_t size) {
 		return false;
 	}
 	memcpy(&h, p, sizeof(h)), p += sizeof(h);
-	if (memcmp(h.mark, "arqX68\0\1", 8) || h.size != bodySize(x) || h.ramSize != x->ramSize || h.hz != x->hz || h.cpuSize != x68CpuStateSize()) {
+	static const char mark[8] = { MARK };
+	uint64_t disk = 0;
+	if (x->hard.data) {
+		memcpy(&disk, (const uint8_t*) in + bodySize(x) - sizeof(x->hard.kept), sizeof(disk));
+	}
+	if (memcmp(h.mark, mark, sizeof(mark)) || (x->hard.data && disk != x->hard.kept.disk) || h.size != bodySize(x) || h.ramSize != x->ramSize || h.hz != x->hz || h.cpuSize != x68CpuStateSize()) {
 		return false;
 	}
 	x68CpuStateLoad(p), p += h.cpuSize;
@@ -886,7 +918,19 @@ bool x68LoadState(struct X68* x, const void* in, size_t size) {
 	memcpy(x->graphics, p, sizeof(x->graphics)), p += sizeof(x->graphics);
 	memcpy(x->text, p, sizeof(x->text)), p += sizeof(x->text);
 	memcpy(x->patterns, p, sizeof(x->patterns)), p += sizeof(x->patterns);
-	memcpy(x->ram, p, x->ramSize);
+	memcpy(x->ram, p, x->ramSize), p += x->ramSize;
+	if (x->hard.data) {
+		// (Run-ahead loads one every frame, with nothing written in between)
+		struct X68Kept* const k = &x->hard.kept;
+		if (memcmp(k, p, offsetof(struct X68Kept, data)) || memcmp(k->data, p + offsetof(struct X68Kept, data), k->count * sizeof(*k->data))) {
+			memcpy(k, p, sizeof(*k));
+			k->count = k->count <= X68_KEPT ? k->count : 0;
+			for (uint32_t i = 0; i < k->count; i++) {
+				k->at[i] = k->at[i] < x->hard.sectors ? k->at[i] : 0;
+			}
+			x->hard.writes++;
+		}
+	}
 	struct X68State* const m = &x->m;
 	mfpLoaded(&m->mfp);
 	x68OpmLoaded(&m->opm);
@@ -901,6 +945,8 @@ bool x68LoadState(struct X68* x, const void* in, size_t size) {
 	m->keyboard.delay &= 15, m->keyboard.repeat &= 15;
 	m->mouse.count = m->mouse.count > 3 ? 0xFF : m->mouse.count;
 	m->scc.count = m->scc.count > 3 ? 0 : m->scc.count;
+	m->sasi.at = m->sasi.at < 256 ? m->sasi.at : 0, m->sasi.length = m->sasi.length <= 256 && m->sasi.length > m->sasi.at ? m->sasi.length : 256;
+	m->sasi.at = m->sasi.phase == 10 && m->sasi.at > 5 ? 0 : m->sasi.at;
 	m->dmaTurn &= 3, m->phase &= 3, m->contrast &= 15, m->line &= 1023;
 	// (Each part goes on from where it was, which can be a while ago; but not from what no state of ours says)
 	m->mfpAt = sane(m->mfpAt, m->clock * MFP_HZ / x->hz, MFP_HZ);

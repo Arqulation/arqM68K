@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 // x68run ipl font frames [disk [disk]]: runs the X68000 without a screen, and says what it came to. From the environment: RAM=<MB>, FAST=1 (16.7 MHz),
-// SRAM=<file> to start with, PICTURE=<file>.ppm at the end, KEYS="frame:code ..." (each held for four frames), STICK="frame:value ...", CLICK="frame ...",
+// SRAM=<file> to start with, HARD=<file> a hard disk (HARDOUT=<file>: as it is at the end), PICTURE=<file>.ppm at the end, KEYS="frame:code ..." (each held for four frames), STICK="frame:value ...", CLICK="frame ...",
 // MOUSE="frame:x+100y ..." (each a frame's move, eight times; x and y from -49 to 49), STATES=1 (saves, runs on, loads and runs again: the same picture and
 // sound?), TRACE=1 (each fifty frames), SWAP=<frame> (the second disk goes in the first drive then), THUMBS=<file> with SHOTS, WAV=<file> (62.5 kHz), and
 // PEEK=<address in hex>, 16 bytes at the end
@@ -116,6 +116,11 @@ int main(int argc, char** argv) {
 			x68.sram[i / 2] = (uint16_t) (sram[i] << 8 | sram[i + 1]);
 		}
 	}
+	if (getenv("HARD")) {
+		x68.hard.data = load(getenv("HARD"), &size);
+		x68.hard.sectors = (uint32_t) (size / 256);
+		x68.hard.over = calloc(1, size / 2048 + 1);
+	}
 	x68Power(&x68);
 	struct ArqDisk* later = NULL;
 	for (int i = 4; i < argc && i < 6; i++) {
@@ -165,6 +170,16 @@ int main(int argc, char** argv) {
 		}
 	}
 	printf("x68run %d frames, %.2f ms each, pc %06X, picture %08X, %d colours, sound %08X loudest %d\n", frames, ms, x68CpuPc(), crcPicture, colors, crcSound, loudest);
+	if (getenv("HARD")) {
+		printf("hard disk: %u writes, %u sectors kept\n", x68.hard.writes, x68.hard.kept.count);
+		FILE* const f = getenv("HARDOUT") ? fopen(getenv("HARDOUT"), "wb") : NULL;
+		for (uint32_t n = 0; f && n < x68.hard.sectors; n++) {
+			fwrite(x68HardSector(&x68, n), 1, X68_HARD_SECTOR, f);
+		}
+		if (f) {
+			fclose(f);
+		}
+	}
 	printf("bus errors %u:", x68.bad);
 	for (uint32_t i = x68.bad > 8 ? x68.bad - 8 : 0; i < x68.bad; i++) {
 		printf(" %06X", x68.badAt[i & 7]);

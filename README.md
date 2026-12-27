@@ -4,7 +4,7 @@ An emulator of the Commodore Amiga, the Atari ST and the Sharp X68000, for ARM a
 and a standalone app. One core for all of them, with the machine as a setting. The Amiga 500, 500+, 600, 1200, 3000 and
 4000/030 run games from floppy disks (.adf, .ipf), the 600, 1200, 3000 and 4000 hard-disk games (.lha), and the CDTV
 and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST runs games from floppy disks (.ipf, .st, .msa),
-and so does the X68000, which is new here (.dim, .xdf, .hdm, .2hd, .d88).
+and so does the X68000, which is new here (.dim, .xdf, .hdm, .2hd, .d88), or from a SASI hard disk (.hdf).
 
 ## System ROMs
 
@@ -37,7 +37,10 @@ have more than two: when one asks for another, the frontend's disk control chang
 stop at the system's prompt, and are started by typing their name. The options have the memory (2 MB, which most games
 want at the most, up to 12) and the processor's speed. The settings the machine keeps on a battery are the game's .srm.
 
-A is the first button and B the second. Hard disks, MIDI and the later models with a SCSI disk aren't there yet, and pictures that change
+An .hdf is a hard disk the machine starts from, by itself and with no floppies. The image isn't changed: what's written on it goes into a
+file .hdsaves in the save folder.
+
+A is the first button and B the second. MIDI and the later models with a SCSI disk (.hds) aren't there yet, and pictures that change
 in the middle of a line aren't exact.
 
 ## Hard-disk games

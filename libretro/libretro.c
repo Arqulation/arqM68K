@@ -39,7 +39,7 @@ static bool loaded;
 static uint32_t shown[AMI_WIDTH * AMI_HEIGHT];   // the picture with the keyboard over it
 
 #define DISK_EXTENSIONS "adf|ipf|st|msa|dim|xdf|hdm|2hd|d88"
-#define GAME_FILES DISK_EXTENSIONS "|m3u|lha|" CD_IMAGES
+#define GAME_FILES DISK_EXTENSIONS "|m3u|hdf|lha|" CD_IMAGES
 
 // --- The options
 
@@ -613,6 +613,9 @@ static const struct Computer* computerFor(const struct retro_game_info* game) {
 	if (!game || !game->path || arqHasExtension(game->path, "lha") || cdsIs(game->path)) {
 		return game ? NULL : asked ? &atari : askedSharp ? &sharp : NULL;
 	}
+	if (arqHasExtension(game->path, "hdf")) {
+		return &sharp;
+	}
 	const struct Computer* found = NULL;
 	if (look(game, &atari)) {
 		unsigned const machines = arqDiskPlatforms(looked);
@@ -638,11 +641,17 @@ static bool loadOther(const struct retro_game_info* game) {
 		other = NULL;
 		return false;
 	}
+	bool const hard = game && game->path && arqHasExtension(game->path, "hdf");
+	if (hard && !other->hard(environ_cb, logger, game)) {
+		other->stop();
+		other = NULL;
+		return false;
+	}
 	size_t blankSize;
 	const uint8_t* const blank = other->blank(&blankSize);
 	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putOther, .kind = other->disks,
 		.blank = blank, .blankSize = blankSize, .more = other->drives(environ_cb) - 1, .insertMore = putMoreOther };
-	if (game && !disksOpen(environ_cb, logger, game, &how)) {
+	if (game && !hard && !disksOpen(environ_cb, logger, game, &how)) {
 		arqLoadError(environ_cb, logger, "arqM68K", "this isn't %s disk it can read", other->disk);
 		other->stop();
 		other = NULL;
@@ -762,6 +771,49 @@ static int64_t playersTime(void) {
 
 // --- A hard-disk game, and the files it changes, which are kept in the save folder
 
+bool keptPath(retro_environment_t environ, const char* game, const char* ending, char* path, size_t size) {
+	const char* folder = NULL;
+	path[0] = 0;
+	if (!game || !environ(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &folder) || !folder) {
+		return false;
+	}
+	size_t const whole = strlen(game);
+	size_t name = 0;
+	for (size_t i = 0; i < whole; i++) {
+		name = game[i] == '/' || game[i] == '\\' ? i + 1 : name;
+	}
+	size_t end = whole;
+	while (end > name && game[end] != '.') {
+		end--;
+	}
+	end = end > name ? end : whole;
+	int const length = snprintf(path, size, "%s/%.*s.%s", folder, (int) (end - name), game + name, ending);
+	path[0] = length > 0 && (size_t) length < size ? path[0] : 0;
+	return path[0];
+}
+
+bool keptWrite(retro_log_printf_t log, const char* path, const uint8_t* data, size_t size) {
+	// (Beside the old one until it's whole)
+	char fresh[4096 + 4];
+	snprintf(fresh, sizeof(fresh), "%s.new", path);
+	FILE* const f = fopen(fresh, "wb");
+	bool good = f && fwrite(data, 1, size, f) == size;
+	good = f && !fclose(f) && good;
+	if (good) {
+		#ifdef _WIN32
+		remove(path);
+		#endif
+		good = !rename(fresh, path);
+	}
+	if (!good) {
+		remove(fresh);
+		if (log) {
+			log(RETRO_LOG_ERROR, "arqM68K: can't write %s\n", path);
+		}
+	}
+	return good;
+}
+
 static struct WhdGame whd;
 static char hardPath[4096];
 static uint8_t* hardKept;
@@ -783,24 +835,7 @@ static void hardKeep(void) {
 		free(now);
 		return;
 	}
-	// (Beside the old one until it's whole)
-	char fresh[sizeof(hardPath) + 4];
-	snprintf(fresh, sizeof(fresh), "%s.new", hardPath);
-	FILE* const f = fopen(fresh, "wb");
-	bool good = f && fwrite(now, 1, size, f) == size;
-	good = f && !fclose(f) && good;
-	if (good) {
-		#ifdef _WIN32
-		remove(hardPath);
-		#endif
-		good = !rename(fresh, hardPath);
-	}
-	if (!good) {
-		remove(fresh);
-		if (logger) {
-			logger(RETRO_LOG_ERROR, "arqM68K: can't write %s\n", hardPath);
-		}
-	}
+	keptWrite(logger, hardPath, now, size);
 	free(hardKept);
 	hardKept = now;
 	hardKeptSize = size;
@@ -829,15 +864,7 @@ static void hardClose(void) {
 }
 
 static bool hardOpen(const struct retro_game_info* game) {
-	const char* folder = NULL;
-	hardPath[0] = 0;
-	if (game->path && environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &folder) && folder) {
-		const char* name = game->path;
-		for (const char* p = name; *p; p++) {
-			name = *p == '/' || *p == '\\' ? p + 1 : name;
-		}
-		const char* const dot = strrchr(name, '.');
-		snprintf(hardPath, sizeof(hardPath), "%s/%.*s.hdsaves", folder, dot ? (int) (dot - name) : (int) strlen(name), name);
+	if (keptPath(environ_cb, game->path, "hdsaves", hardPath, sizeof(hardPath))) {
 		hardKept = arqReadFile(hardPath, &hardKeptSize);
 	}
 	size_t size = game->size;

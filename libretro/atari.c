@@ -268,5 +268,5 @@ static void* ram(size_t* size) {
 
 static unsigned timing(void) { return sixty() ? 60 : 50; }
 
-const struct Computer atari = { "an Atari ST", &disks, &page, { "Fire", "Fire" }, look, start, stop, reset, insert, blank, drives, run, turning, picture, sound,
+const struct Computer atari = { "an Atari ST", &disks, &page, { "Fire", "Fire" }, look, start, NULL, stop, reset, insert, blank, drives, run, turning, picture, sound,
 	info, timing, sixty, stateSize, save, load, ram, NULL };

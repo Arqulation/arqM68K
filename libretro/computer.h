@@ -34,6 +34,8 @@ struct Computer {
 	// Starts it, with the player's date and time in seconds since 2000 began: false, with the frontend told why, when it can't.
 	// (Its disks go in after.)
 	bool (*start)(retro_environment_t environ, retro_log_printf_t log, int64_t time);
+	// A hard disk's image, after the start: false, with the frontend told why, if it isn't one of its own. NULL if it takes none
+	bool (*hard)(retro_environment_t environ, retro_log_printf_t log, const struct retro_game_info* game);
 	void (*stop)(void);
 	void (*reset)(void);
 	void (*insert)(unsigned drive, struct ArqDisk* disk);
@@ -54,6 +56,10 @@ struct Computer {
 	void* (*ram)(size_t* size);
 	void* (*kept)(size_t* size); // what it keeps when it's off; NULL if it has none
 };
+
+// What a game keeps in the save folder: its path there, with this ending, and the file written whole or not at all
+bool keptPath(retro_environment_t environ, const char* game, const char* ending, char* path, size_t size);
+bool keptWrite(retro_log_printf_t log, const char* path, const uint8_t* data, size_t size);
 
 extern const struct Computer atari, sharp;
 

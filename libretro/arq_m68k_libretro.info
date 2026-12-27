@@ -1,6 +1,6 @@
 display_name = "Commodore - Amiga / Atari - ST / Sharp - X68000 (arqM68K)"
 authors = "Magnominus"
-supported_extensions = "adf|ipf|st|msa|dim|xdf|hdm|2hd|d88|m3u|lha|cue|chd|ccd|iso|mds"
+supported_extensions = "adf|ipf|st|msa|dim|xdf|hdm|2hd|d88|m3u|hdf|lha|cue|chd|ccd|iso|mds"
 corename = "arqM68K"
 manufacturer = "Commodore / Atari / Sharp"
 categories = "Emulator"
