@@ -38,7 +38,7 @@ enum { BLANK_SIZE = 1760 * 512 };
 static bool loaded;
 static uint32_t shown[AMI_WIDTH * AMI_HEIGHT];   // the picture with the keyboard over it
 
-#define DISK_EXTENSIONS "adf|ipf|st|msa|dim|xdf|hdm|d88"
+#define DISK_EXTENSIONS "adf|ipf|st|msa|dim|xdf|hdm|2hd|d88"
 #define GAME_FILES DISK_EXTENSIONS "|m3u|lha|" CD_IMAGES
 
 // --- The options

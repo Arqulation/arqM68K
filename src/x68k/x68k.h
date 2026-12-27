@@ -148,7 +148,7 @@ double x68Fps(const struct X68* x);
 size_t x68StateSize(const struct X68* x);
 bool x68SaveState(const struct X68* x, void* out);
 bool x68LoadState(struct X68* x, const void* in, size_t size);
-// A disk from an image: .dim, .xdf and .hdm, and .d88
+// A disk from an image: .dim, .xdf, .hdm and .2hd, and .d88
 struct ArqDisk* x68DiskOpen(const uint8_t* data, size_t size);
 
 // Between its parts

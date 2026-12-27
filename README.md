@@ -4,7 +4,7 @@ An emulator of the Commodore Amiga, the Atari ST and the Sharp X68000, for ARM a
 and a standalone app. One core for all of them, with the machine as a setting. The Amiga 500, 500+, 600, 1200, 3000 and
 4000/030 run games from floppy disks (.adf, .ipf), the 600, 1200, 3000 and 4000 hard-disk games (.lha), and the CDTV
 and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST runs games from floppy disks (.ipf, .st, .msa),
-and so does the X68000, which is new here (.dim, .xdf, .hdm, .d88).
+and so does the X68000, which is new here (.dim, .xdf, .hdm, .2hd, .d88).
 
 ## System ROMs
 
