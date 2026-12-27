@@ -867,6 +867,8 @@ bool x68SaveState(const struct X68* x, void* out) {
 	return true;
 }
 
+static uint64_t sane(uint64_t at, uint64_t now, uint64_t most) { return at > now || now - at > most ? now : at; }
+
 bool x68LoadState(struct X68* x, const void* in, size_t size) {
 	const uint8_t* p = in;
 	struct Header h;
@@ -899,12 +901,12 @@ bool x68LoadState(struct X68* x, const void* in, size_t size) {
 	m->mouse.count = m->mouse.count > 3 ? 0xFF : m->mouse.count;
 	m->scc.count = m->scc.count > 3 ? 0 : m->scc.count;
 	m->dmaTurn &= 3, m->phase &= 3, m->contrast &= 15, m->line &= 1023;
-	// (Nothing's run for longer than a frame when it's put back)
-	m->mfpAt = m->clock * MFP_HZ / x->hz;
-	m->opmAt = m->clock * OPM_HZ / x->hz;
-	m->fdcAt = diskTime(x);
+	// (Each part goes on from where it was, which can be a while ago; but not from what no state of ours says)
+	m->mfpAt = sane(m->mfpAt, m->clock * MFP_HZ / x->hz, MFP_HZ);
+	m->opmAt = sane(m->opmAt, m->clock * OPM_HZ / x->hz, OPM_HZ);
+	m->fdcAt = sane(m->fdcAt, diskTime(x), UINT32_MAX);
 	m->lineAt = m->lineAt > m->clock << 16 ? m->clock << 16 : m->lineAt;
-	m->next = m->clock;
+	m->next = m->next > m->clock + x->hz ? m->clock : m->next;    // (one more look now would round the parts' times otherwise)
 	x->colorsStale = true;
 	return true;
 }
