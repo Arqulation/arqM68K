@@ -166,6 +166,33 @@ int main(int argc, char** argv) {
 	if (wave) {
 		fclose(wave), wave = NULL;
 	}
+	if (getenv("DUMP")) {
+		// What's on the line DUMP, dots 100 to 131, layer by layer, and the registers behind it
+		int const y = atoi(getenv("DUMP"));
+		printf("crtc");
+		for (int i = 0; i < 24; i++) {
+			printf(" %X", x68.m.crtc[i]);
+		}
+		printf("\nvideo %X %X %X background %X %X\ngraphics", x68.m.video[0], x68.m.video[1], x68.m.video[2], x68.m.background[4], x68.m.background[8]);
+		for (int i = 100; i < 132; i++) {
+			printf(" %04X", x68.graphics[((y + x68.m.crtc[13]) & 511) << 9 | ((i + x68.m.crtc[12]) & 511)]);
+		}
+		for (int n = 0; n < 4; n++) {
+			printf("\ntext %d", n);
+			for (int i = 6; i < 14; i++) {
+				printf(" %04X", x68.text[n][((y + x68.m.crtc[11]) & 1023) << 6 | i]);
+			}
+		}
+		printf("\ngraphics' colours");
+		for (int i = 0; i < 16; i++) {
+			printf(" %04X", x68.m.graphicPalette[i]);
+		}
+		printf("\ntext's colours");
+		for (int i = 0; i < 16; i++) {
+			printf(" %04X", x68.m.textPalette[i]);
+		}
+		printf("\n");
+	}
 	if (getenv("PEEK")) {
 		uint32_t const from = (uint32_t) strtoul(getenv("PEEK"), NULL, 16);
 		printf("at %06X", from);

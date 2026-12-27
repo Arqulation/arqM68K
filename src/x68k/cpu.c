@@ -56,6 +56,33 @@ static inline void busWrite(uint32_t address, uint16_t v, bool upper, bool lower
 	x68Write(machine, address, v, upper, lower);
 }
 
+// The DMA takes the bus in the middle of an instruction: a disk's bytes come faster than the longest divide ends
+static __attribute__((noinline)) void passSlowly(uint64_t to) {
+	struct X68State* const m = &machine->m;
+	while (m->next < to && !machine->frameDone) {
+		m->clock = m->next > m->clock ? m->next : m->clock;
+		uint64_t const at = m->clock;
+		x68Events(machine);
+		while (x68DmaBusy(machine) && !machine->frameDone) {
+			x68DmaRun(machine);
+			if (m->clock >= m->next) {
+				x68Events(machine);
+			}
+		}
+		to += m->clock - at;
+	}
+	m->clock = to > m->clock ? to : m->clock;
+}
+
+static inline void pass(unsigned clocks) {
+	uint64_t const to = machine->m.clock + clocks;
+	if (__builtin_expect(to > machine->m.next, 0)) {
+		passSlowly(to);
+	} else {
+		machine->m.clock = to;
+	}
+}
+
 static inline uint16_t fetch(uint32_t address) {
 	programs = true;
 	uint16_t const v = busRead(address, true, true);
@@ -64,8 +91,8 @@ static inline uint16_t fetch(uint32_t address) {
 }
 
 #define m68k cpu
-#define M68K_IDLE(clocks) (machine->m.clock += (clocks))
-#define M68K_WAIT(clocks) (machine->m.clock += (clocks))
+#define M68K_IDLE(clocks) pass(clocks)
+#define M68K_WAIT(clocks) pass(clocks)
 #define M68K_READ(upper, lower, address, data) busRead((address), (upper), (lower))
 #define M68K_FETCH(address) fetch(address)
 #define M68K_WRITE(upper, lower, address, data) busWrite((address), (data), (upper), (lower))

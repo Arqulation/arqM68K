@@ -253,7 +253,8 @@ static void drawLine(struct X68* x, uint32_t* out, int width, unsigned y) {
 	bool const graphicOverText = graphicAt <= textAt, graphicOverSprite = graphicAt < spriteAt;
 	for (int i = 0; i < width; i++) {
 		// The front of the text and the sprites, and which of them it is
-		unsigned const t = textOn ? text[i] : 0, s = spritesOn ? sprites[i] : 0;
+		// (What's seen through is code 0, and any whose color is 0: programs keep what they load in the text's fourth plane)
+		unsigned const t = textOn && m->textPalette[text[i]] ? text[i] : 0, s = spritesOn && m->textPalette[sprites[i]] ? sprites[i] : 0;
 		bool const isSprite = s && (spriteFirst || !t);
 		unsigned const code = isSprite ? s : t;
 		bool graphicOver = isSprite ? graphicOverSprite : graphicOverText;
@@ -284,12 +285,10 @@ static void drawLine(struct X68* x, uint32_t* out, int width, unsigned y) {
 					}
 				}
 			} else {
-				for (int n = 0; n < fronts && !g; n++) {
+				for (int n = 0; n < fronts && !have; n++) {
 					g = pages.codes[front[n]][i];
-				}
-				if (g) {
-					color = pages.direct ? direct(m, g) : m->graphicPalette[g];
-					have = true;
+					color = !g ? 0 : pages.direct ? direct(m, g) : m->graphicPalette[g];
+					have = color;
 				}
 			}
 		}

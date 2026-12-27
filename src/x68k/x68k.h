@@ -21,6 +21,7 @@
 enum {
 	X68_RAM_MOST = 12 << 20, X68_IPL_SIZE = 128 << 10, X68_FONT_SIZE = 768 << 10, X68_SRAM_SIZE = 16 << 10,
 	X68_WIDTH = 1024, X68_HEIGHT = 1024, X68_SOUND_HZ = 62500, X68_SOUND_MOST = 4096,
+	X68_XDF_SIZE = 77 * 2 * 8 * 1024,      // an .xdf's: the sectors of its usual disk
 };
 
 struct X68Input {
@@ -70,6 +71,7 @@ struct X68Adpcm {
 struct X68 {
 	uint32_t hz;                 // the processor's clock, 10000000 or 16666667: set before power
 	uint32_t ramSize;            // 1 to 12 MB: set before power
+	struct ArqDisk* disks[2];    // as they were put in: one that's been ejected isn't in drives until it's back
 	struct Upd765Drives drives;  // the disks in, and their holes
 	int64_t startTime;           // the clock's at power, seconds since 2000 began
 	struct X68Input input;
@@ -106,6 +108,7 @@ struct X68 {
 		uint8_t ppiC;
 		struct Upd765 fdc;
 		uint64_t fdcAt;          // in nanoseconds
+		uint64_t backAt[2];      // when an ejected disk is put back; 0 for one that's in
 		uint8_t fdcLine, ioWaiting, ioMask, ioVector, driveControl, driveSelect;
 		struct X68Scc scc;
 		struct X68Mouse mouse;

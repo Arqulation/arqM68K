@@ -62,7 +62,7 @@ struct ArqDisk* x68DiskOpen(const uint8_t* data, size_t size) {
 		}
 		return NULL;
 	}
-	if (size == 77 * 2 * 8 * 1024) {
+	if (size == X68_XDF_SIZE) {
 		return fromSectors(data, size, &kinds[0]);
 	}
 	return arqDiskOpenHigh(data, size);

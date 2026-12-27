@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#include "atari.h"
+#include "computer.h"
 #include "files.h"
 #include "options.h"
 #include "st/st.h"
@@ -13,12 +13,9 @@
 #include <sys/stat.h>
 
 static struct St st;
-static bool on;
 static char game[64];            // the file's name, when its program is to be started
 
-bool atariOn(void) { return on; }
-
-void atariLook(retro_environment_t environ, struct ArqDisk* disk, const char* path) {
+static void look(retro_environment_t environ, struct ArqDisk* disk, const char* path) {
 	const char* const slash = strrchr(path, '/');
 	char program[13];
 	snprintf(game, sizeof(game), "%s", slash ? slash + 1 : path);
@@ -61,7 +58,7 @@ static const struct OskKey keys[] = {
 	{ "ALT", 5, 0, 4, 0, 0x64 }, { "SPACE", 5, 4, 18, 0, 0x40 }, { "CAPS", 5, 22, 4, 0, 0x62 }, { "{", 5, 26, 2, 0, 0x4F },
 	{ "~", 5, 28, 2, 0, 0x4D }, { "}", 5, 30, 2, 0, 0x4E },
 };
-const struct OskPage atariPage = { "KEYBOARD", keys, sizeof(keys) / sizeof(*keys) };
+static const struct OskPage page = { "KEYBOARD", keys, sizeof(keys) / sizeof(*keys) };
 
 // --- TOS, by what each version's header says of it whatever the file is called
 
@@ -87,7 +84,7 @@ static int suits(const uint8_t* d, size_t size, int wanted, bool ntsc) {
 	return 100 + age * 5 + (country == 0 || country == 3 ? 50 : 0) + (!(d[0x1D] & 1) == ntsc ? 25 : 0);
 }
 
-static void look(const char* folder, int wanted, bool ntsc, int* best, char* bestPath, size_t room) {
+static void lookIn(const char* folder, int wanted, bool ntsc, int* best, char* bestPath, size_t room) {
 	DIR* const files = opendir(folder);
 	for (const struct dirent* e; files && (e = readdir(files));) {
 		char path[4096];
@@ -127,21 +124,21 @@ static bool findTos(retro_environment_t environ, retro_log_printf_t log) {
 	int best = 0;
 	snprintf(inner, sizeof(inner), "%s/st-tos", folder);
 	if (game[0] && st.model != ST_STE && (!wanted || wanted == STARTS)) {
-		look(folder, STARTS, ntsc, &best, path, sizeof(path));
-		look(inner, STARTS, ntsc, &best, path, sizeof(path));
+		lookIn(folder, STARTS, ntsc, &best, path, sizeof(path));
+		lookIn(inner, STARTS, ntsc, &best, path, sizeof(path));
 	}
 	if (!best) {
 		if (st.model != ST_STE && wanted < 0x200) {
 			game[0] = 0;
 		}
-		look(folder, wanted, ntsc, &best, path, sizeof(path));
-		look(inner, wanted, ntsc, &best, path, sizeof(path));
+		lookIn(folder, wanted, ntsc, &best, path, sizeof(path));
+		lookIn(inner, wanted, ntsc, &best, path, sizeof(path));
 	}
 	if (!best && wanted) {
 		// (The version asked for isn't there, or isn't one for this model: whichever is)
 		game[0] = st.model == ST_STE ? game[0] : 0;
-		look(folder, 0, ntsc, &best, path, sizeof(path));
-		look(inner, 0, ntsc, &best, path, sizeof(path));
+		lookIn(folder, 0, ntsc, &best, path, sizeof(path));
+		lookIn(inner, 0, ntsc, &best, path, sizeof(path));
 	}
 	size_t size = 0;
 	uint8_t* const data = best ? arqReadFile(path, &size) : NULL;
@@ -163,7 +160,7 @@ static void readSetup(retro_environment_t environ) {
 	st.mono = optionIs(environ, "arq_m68k_st_monitor", "mono");
 }
 
-bool atariStart(retro_environment_t environ, retro_log_printf_t log, int64_t time) {
+static bool start(retro_environment_t environ, retro_log_printf_t log, int64_t time) {
 	readSetup(environ);
 	if (!findTos(environ, log)) {
 		arqLoadError(environ, log, "arqM68K", "the Atari ST's TOS (tos102uk.img, say; the STE's is tos162uk.img) isn't in the system folder");
@@ -172,16 +169,14 @@ bool atariStart(retro_environment_t environ, retro_log_printf_t log, int64_t tim
 	st.disks[0] = st.disks[1] = NULL;
 	st.startTime = time;
 	stPower(&st);
-	on = true;
 	return true;
 }
 
-void atariStop(void) {
-	on = false;
+static void stop(void) {
 	game[0] = 0;
 }
-void atariReset(void) { stReset(&st); }
-void atariInsert(unsigned drive, struct ArqDisk* disk) {
+static void reset(void) { stReset(&st); }
+static void insert(unsigned drive, struct ArqDisk* disk) {
 	if (drive < 2) {
 		stInsert(&st, (int) drive, disk, false);
 		// (Only the disk it was started with)
@@ -191,7 +186,7 @@ void atariInsert(unsigned drive, struct ArqDisk* disk) {
 		}
 	}
 }
-unsigned atariDrives(retro_environment_t environ) { return optionIs(environ, "arq_m68k_drives", "1") ? 1 : 2; }
+static unsigned drives(retro_environment_t environ) { return optionIs(environ, "arq_m68k_drives", "1") ? 1 : 2; }
 
 static struct ArqDisk* openDisk(const uint8_t* data, size_t size, const char* name) {
 	(void) name;
@@ -201,10 +196,10 @@ static struct ArqDisk* openDisk(const uint8_t* data, size_t size, const char* na
 	free(sectors);
 	return disk;
 }
-const struct DisksKind atariDisks = { openDisk, arqDiskClose, arqDiskChanged, arqDiskChangesSize, arqDiskChangesMost, arqDiskChangesSave, arqDiskChangesLoad };
+static const struct DisksKind disks = { openDisk, arqDiskClose, arqDiskChanged, arqDiskChangesSize, arqDiskChangesMost, arqDiskChangesSave, arqDiskChangesLoad };
 
 // Two sides of 80 tracks of nine sectors, with its two tables of what's free and an empty directory
-const uint8_t* atariBlank(size_t* size) {
+static const uint8_t* blank(size_t* size) {
 	static uint8_t disk[1440 * 512];
 	static uint8_t const boot[] = { 0xE9, 0, 'S', 'a', 'v', 'e', ' ', ' ', 1, 2, 3, 0, 2, 2, 1, 0, 2, 0x70, 0, 0xA0, 5, 0xF9, 3, 0, 9, 0, 2, 0, 0, 0 };
 	memcpy(disk, boot, sizeof(boot));
@@ -215,7 +210,7 @@ const uint8_t* atariBlank(size_t* size) {
 	return disk;
 }
 
-void atariRun(const struct AtariHeld* held) {
+static void run(const struct Held* held) {
 	struct StInput* const in = &st.input;
 	static const struct { uint8_t id, line; } lines[] = {
 		{ RETRO_DEVICE_ID_JOYPAD_UP, 1 }, { RETRO_DEVICE_ID_JOYPAD_DOWN, 2 }, { RETRO_DEVICE_ID_JOYPAD_LEFT, 4 },
@@ -240,33 +235,38 @@ void atariRun(const struct AtariHeld* held) {
 	stRunFrame(&st);
 }
 
-bool atariTurning(void) { return st.m.fdc.busy; }
-const uint32_t* atariPicture(unsigned* width, unsigned* height, unsigned* stride) {
+static bool turning(void) { return st.m.fdc.busy; }
+static const uint32_t* picture(unsigned* width, unsigned* height, unsigned* stride) {
 	*width = (unsigned) st.width, *height = (unsigned) st.height, *stride = ST_WIDTH;
 	return st.picture;
 }
-const int16_t* atariSound(size_t* frames) {
+static const int16_t* sound(size_t* frames) {
 	*frames = (size_t) st.soundFrames;
 	return st.samples;
 }
-bool atariSixty(void) { return !st.mono && st.m.sixty; }
+static bool sixty(void) { return !st.mono && st.m.sixty; }
 
-void atariInfo(struct retro_system_av_info* info) {
-	bool const sixty = atariSixty();
+static void info(struct retro_system_av_info* info) {
+	bool const fast = sixty();
 	info->geometry.base_width = st.mono ? 640 : ST_WIDTH;
-	info->geometry.base_height = st.mono ? 400 : sixty ? 240 : 274;
+	info->geometry.base_height = st.mono ? 400 : fast ? 240 : 274;
 	info->geometry.max_width = ST_WIDTH;
 	info->geometry.max_height = ST_HEIGHT;
 	// A medium-resolution dot is 16.04 MHz, two to a line's height; square ones are 14.75 and 12.2727
-	info->geometry.aspect_ratio = st.mono ? 1.6f : (float) (ST_WIDTH * (sixty ? 12.2727 : 14.75) / (ST_HZ * 2e-6) / (info->geometry.base_height * 2));
+	info->geometry.aspect_ratio = st.mono ? 1.6f : (float) (ST_WIDTH * (fast ? 12.2727 : 14.75) / (ST_HZ * 2e-6) / (info->geometry.base_height * 2));
 	info->timing.fps = stFps(&st);
 	info->timing.sample_rate = ST_SOUND_HZ;
 }
 
-size_t atariStateSize(void) { return stStateSize(&st); }
-bool atariSave(void* out) { return stSaveState(&st, out); }
-bool atariLoad(const void* in, size_t size) { return stLoadState(&st, in, size); }
-void* atariRam(size_t* size) {
+static size_t stateSize(void) { return stStateSize(&st); }
+static bool save(void* out) { return stSaveState(&st, out); }
+static bool load(const void* in, size_t size) { return stLoadState(&st, in, size); }
+static void* ram(size_t* size) {
 	*size = st.ramSize;
 	return st.ram;
 }
+
+static unsigned timing(void) { return sixty() ? 60 : 50; }
+
+const struct Computer atari = { "an Atari ST", &disks, &page, { "Fire", "Fire" }, look, start, stop, reset, insert, blank, drives, run, turning, picture, sound,
+	info, timing, sixty, stateSize, save, load, ram, NULL };

@@ -173,14 +173,31 @@ void x68DiskEnds(struct X68* x) {
 	diskLines(x);
 }
 
+static void disksIn(struct X68* x) {
+	for (int i = 0; i < 2; i++) {
+		struct ArqDisk* const in = x->m.backAt[i] ? NULL : x->disks[i];
+		if (x->drives.disk[i] != in) {
+			x->drives.disk[i] = in;
+			upd765Changed(&x->m.fdc, &x->drives);
+			x->m.ioWaiting |= IO_FDD;
+			ioAsks(x);
+		}
+	}
+}
+
 void x68Insert(struct X68* x, int drive, struct ArqDisk* disk, bool protect) {
-	bool const changed = x->drives.disk[drive] != disk;
-	x->drives.disk[drive] = disk;
+	x->disks[drive] = disk;
 	x->drives.protect[drive] = protect;
-	if (changed) {
-		upd765Changed(&x->m.fdc, &x->drives);
-		x->m.ioWaiting |= IO_FDD;
-		ioAsks(x);
+	x->m.backAt[drive] = 0;
+	disksIn(x);
+}
+
+// The machine has a motor to put a disk out, which programs do when they want another. The player's own choice of disk goes in
+// at once; without one the same comes back in a while, for a program that only waits to see the drive opened.
+static void eject(struct X68* x, int drive) {
+	if (x->drives.disk[drive]) {
+		x->m.backAt[drive] = x->m.clock + x->hz * 3ull / 2;
+		disksIn(x);
 	}
 }
 
@@ -511,7 +528,12 @@ static void portWrite(struct X68* x, uint32_t at, uint8_t v) {
 			m->driveSelect = v;
 			upd765Motor(&m->fdc, v & 0x80);
 		} else {
-			// (An eject is the frontend's to do: the disk stays)
+			uint8_t const ends = m->driveControl & ~v;
+			for (int i = 0; i < 2; i++) {
+				if (ends >> i & 1 && (m->driveControl | v) & 0x20) {
+					eject(x, i);
+				}
+			}
 			m->driveControl = v;
 		}
 		diskLines(x);
@@ -643,6 +665,12 @@ void x68Events(struct X68* x) {
 	soundRun(x);
 	syncMfp(x);
 	diskRun(x);
+	for (int i = 0; i < 2; i++) {
+		if (m->backAt[i] && m->clock >= m->backAt[i]) {
+			m->backAt[i] = 0;
+			disksIn(x);
+		}
+	}
 	keyboardRun(x);
 	mouseRun(x);
 	while (m->clock >= m->secondAt) {
@@ -727,6 +755,9 @@ void x68Reset(struct X68* x) {
 		m->dma[i].niv = m->dma[i].eiv = 15;
 	}
 	m->scc.vector = 0;
+	for (int i = 0; i < 2; i++) {
+		x->drives.disk[i] = x->disks[i];
+	}
 	x68VideoPower(x);
 	x68CpuReset();
 }
@@ -819,6 +850,9 @@ bool x68LoadState(struct X68* x, const void* in, size_t size) {
 	struct X68State* const m = &x->m;
 	mfpLoaded(&m->mfp);
 	x68OpmLoaded(&m->opm);
+	for (int i = 0; i < 2; i++) {
+		x->drives.disk[i] = m->backAt[i] ? NULL : x->disks[i];
+	}
 	upd765Loaded(&m->fdc, &x->drives);
 	rp5c01Loaded(&m->calendar, 1);
 	m->adpcm.step = m->adpcm.step > 48 ? 48 : m->adpcm.step;

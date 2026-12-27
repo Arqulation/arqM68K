@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
-#include "atari.h"
+#include "computer.h"
 #include "disks.h"
 #include "files.h"
 #include "keys.h"
@@ -38,7 +38,7 @@ enum { BLANK_SIZE = 1760 * 512 };
 static bool loaded;
 static uint32_t shown[AMI_WIDTH * AMI_HEIGHT];   // the picture with the keyboard over it
 
-#define DISK_EXTENSIONS "adf|ipf|st|msa"
+#define DISK_EXTENSIONS "adf|ipf|st|msa|dim|xdf|hdm|d88"
 #define GAME_FILES DISK_EXTENSIONS "|m3u|lha|" CD_IMAGES
 
 // --- The options
@@ -68,8 +68,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_m68k_model", "Machine", NULL,
 		"The Amiga 500 runs most floppy games. Hard-disk games (.lha) always have the 1200, or the 600, the 3000 or the 4000 if that's chosen, and CDs the CD32 or, if they're made for it, the CDTV. The 500+ and the 600 have more of their memory where the chips reach it, "
 		"and a newer Kickstart that some older games don't start with. The 1200 is for games marked AGA or A1200, and the 4000 for what needs more speed or memory than it has. The 3000 is as fast, with the 600's graphics. "
-		"Disks that say they're an Atari ST's have the ST, whatever's chosen. Applies when a game is loaded.",
-		NULL, "system", { { "a500", "Amiga 500" }, { "a500plus", "Amiga 500+" }, { "a600", "Amiga 600" }, { "a1200", "Amiga 1200" }, { "cdtv", "Amiga CDTV" }, { "cd32", "Amiga CD32" }, { "a3000", "Amiga 3000" }, { "a4000", "Amiga 4000/030" }, { "st", "Atari ST" }, { NULL, NULL } }, "a500" },
+		"Disks that are an Atari ST's or an X68000's have that, whatever's chosen. Applies when a game is loaded.",
+		NULL, "system", { { "a500", "Amiga 500" }, { "a500plus", "Amiga 500+" }, { "a600", "Amiga 600" }, { "a1200", "Amiga 1200" }, { "cdtv", "Amiga CDTV" }, { "cd32", "Amiga CD32" }, { "a3000", "Amiga 3000" }, { "a4000", "Amiga 4000/030" }, { "st", "Atari ST" }, { "x68000", "Sharp X68000" }, { NULL, NULL } }, "a500" },
 	{ "arq_m68k_region", "Region", NULL,
 		"PAL: 50 frames a second, as most of these machines and their games are. NTSC: 60. A hard-disk game that asks for one gets it. Applies on Restart.",
 		NULL, "system", { { "pal", "PAL (50 Hz)" }, { "ntsc", "NTSC (60 Hz)" }, { NULL, NULL } }, "pal" },
@@ -103,6 +103,12 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_m68k_st_monitor", "ST: Monitor", NULL,
 		"Colour, as games mostly need, or Atari's sharper black and white one. Applies when a game is loaded.",
 		NULL, "system", { { "color", "Colour" }, { "mono", "Black and White" }, { NULL, NULL } }, "color" },
+	{ "arq_m68k_x68_memory", "X68000: Memory", NULL,
+		"2 MB is what nearly all its games were made for. A few later ones need more. Applies when a game is loaded.",
+		NULL, "system", { { "1", "1 MB" }, { "2", "2 MB" }, { "4", "4 MB" }, { "8", "8 MB" }, { "12", "12 MB" }, { NULL, NULL } }, "2" },
+	{ "arq_m68k_x68_clock", "X68000: Processor Speed", NULL,
+		"10 MHz, as the first X68000s had, or 16, as the XVI has: smoother in some later games, and too fast for some early ones. Applies when a game is loaded.",
+		NULL, "system", { { "10", "10 MHz" }, { "16", "16.7 MHz" }, { NULL, NULL } }, "10" },
 	{ "arq_m68k_port1", "Mouse Port", NULL,
 		"What's in the mouse's port. Auto: the mouse, until controller 2 is used as a joystick there. Controller 1 "
 		"is always the joystick in port 2, where most games want it.",
@@ -147,6 +153,7 @@ static int drives(void) {
 	return value && value[0] >= '1' && value[0] <= '4' ? value[0] - '0' : 1;
 }
 
+static const struct Computer* other;   // the one that's on when it isn't an Amiga
 static bool sixty, toldNtsc;   // as the frontend was last told: the lines, and the clock
 static unsigned pictureHeight(void) { return sixty ? 2 * 240 : AMI_HEIGHT; }
 
@@ -264,7 +271,7 @@ static bool padHas(unsigned id) {
 }
 
 static void giveDescriptors(void) {
-	const struct OskPage* const pages[] = { atariOn() ? &atariPage : &keyboardPage, &numberPage };
+	const struct OskPage* const pages[] = { other ? other->page : &keyboardPage, &numberPage };
 	oskUse(pages, oskWanted ? 2 : 0);
 	static struct retro_input_descriptor d[2 * STICK + 2 * PAD_BUTTONS + BUTTONS + 10];
 	static char names[BUTTONS][24];
@@ -272,7 +279,7 @@ static void giveDescriptors(void) {
 	for (unsigned port = 0; port < 2; port++) {
 		for (int i = 0; i < STICK; i++) {
 			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, stick[i].id,
-				!ami.input.pads ? stick[i].name : stick[i].line == AMI_FIRE ? "Red Button" : stick[i].line == AMI_SECOND ? "Blue Button" : stick[i].name };
+				other && stick[i].line == AMI_FIRE ? other->buttons[0] : other && stick[i].line == AMI_SECOND ? other->buttons[1] : !ami.input.pads ? stick[i].name : stick[i].line == AMI_FIRE ? "Red Button" : stick[i].line == AMI_SECOND ? "Blue Button" : stick[i].name };
 		}
 		for (int i = 0; ami.input.pads && i < PAD_BUTTONS; i++) {
 			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, padButtons[i].id, padButtons[i].name };
@@ -319,7 +326,7 @@ static void readOptions(void) {
 	giveDescriptors();
 }
 
-static struct AtariHeld held;   // the same, for the ST
+static struct Held held;   // the same, for the other computers
 static void press(int key) { ami.input.keys[key >> 3] |= (uint8_t) (1u << (key & 7)); }
 static void pressOsk(const struct OskKey* key) { press((int) key->code); }
 
@@ -454,8 +461,8 @@ void retro_get_system_info(struct retro_system_info* info) {
 
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
-	if (atariOn()) {
-		atariInfo(info);
+	if (other) {
+		other->info(info);
 		return;
 	}
 	info->geometry.base_width = info->geometry.max_width = AMI_WIDTH;
@@ -468,7 +475,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 	info->timing.sample_rate = AMI_SOUND_HZ;
 }
 
-unsigned retro_get_region(void) { return (atariOn() ? atariSixty() : sixty) ? RETRO_REGION_NTSC : RETRO_REGION_PAL; }
+unsigned retro_get_region(void) { return (other ? other->sixty() : sixty) ? RETRO_REGION_NTSC : RETRO_REGION_PAL; }
 
 // A program can change the ECS's between 50 and 60 Hz
 static void tellSpeed(void) {
@@ -483,41 +490,41 @@ static void tellSpeed(void) {
 
 static void hardFrame(void);
 
-// The ST's frame, with the input as readInput left it
-static void atariFrame(void) {
-	static bool toldSixty;
-	bool const turned = toldSixty != atariSixty();
-	atariRun(&held);
+// The other computers' frame, with the input as readInput left it
+static void otherFrame(void) {
+	static unsigned told;
+	other->run(&held);
 	size_t frames;
-	const int16_t* const sound = atariSound(&frames);
-	disksFrame(atariTurning());
-	if (turned || toldSixty != atariSixty()) {
-		toldSixty = atariSixty();
+	const int16_t* const sound = other->sound(&frames);
+	disksFrame(other->turning());
+	if (told != other->timing()) {
+		told = other->timing();
 		struct retro_system_av_info info;
 		retro_get_system_av_info(&info);
 		environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info);
 	}
 	audio_batch_cb(sound, frames);
 	unsigned width, height, stride;
-	const uint32_t* picture = atariPicture(&width, &height, &stride);
+	const uint32_t* picture = other->picture(&width, &height, &stride);
 	if (oskOpen()) {
-		// (At half its width; the monochrome picture's half its height too)
-		static uint16_t small[320 * 280 * 2], before[320 * 280 * 2];
-		static uint32_t over[832 * 400];
-		unsigned const tall = height > 280 ? 2 : 1, w = width / 2, h = height / tall;
+		// (Drawn at half its size where that leaves room for it)
+		enum { WIDTH = 1024, HEIGHT = 1024 };
+		static uint16_t small[WIDTH / 2 * (HEIGHT / 2)], before[WIDTH / 2 * (HEIGHT / 2)];
+		static uint32_t over[WIDTH * HEIGHT];
+		unsigned const tall = height > 280 ? 2 : 1, wide = width > 400 ? 2 : 1, w = width / wide, h = height / tall;
 		for (unsigned y = 0; y < h; y++) {
 			for (unsigned x = 0; x < w; x++) {
-				uint32_t const c = picture[y * tall * stride + x * 2];
+				uint32_t const c = picture[y * tall * stride + x * wide];
 				small[y * w + x] = (uint16_t) ((c >> 8 & 0xF800) | (c >> 5 & 0x7E0) | (c >> 3 & 31));
 			}
 		}
 		memcpy(before, small, sizeof(small));
 		oskDraw(small, w, w, h);
 		memcpy(over, picture, (size_t) stride * height * sizeof(uint32_t));
-		for (unsigned y = 0; y < height; y++) {
-			for (unsigned x = 0; x < w * 2; x++) {
-				uint32_t const c = small[y / tall * w + x / 2];
-				if (c != before[y / tall * w + x / 2]) {
+		for (unsigned y = 0; y < h * tall; y++) {
+			for (unsigned x = 0; x < w * wide; x++) {
+				uint32_t const c = small[y / tall * w + x / wide];
+				if (c != before[y / tall * w + x / wide]) {
 					over[y * stride + x] = (c >> 11) * 255 / 31 << 16 | (c >> 5 & 63) * 255 / 63 << 8 | (c & 31) * 255 / 31;
 				}
 			}
@@ -534,8 +541,8 @@ void retro_run(void) {
 		readOptions();
 	}
 	readInput();
-	if (atariOn()) {
-		atariFrame();
+	if (other) {
+		otherFrame();
 		return;
 	}
 	amiRunFrame(&ami);
@@ -588,44 +595,57 @@ static const char* const romNames[AMI_MODELS] = {
 	[AMI_A3000] = "Kickstart 3.1 (kick40068.A3000)",
 };
 
-// Whether a game is on an ST's disk, or the ST was asked for with one that doesn't say, or with none
-static void putAtari(struct ArqDisk* disk, unsigned side) { (void) side; atariInsert(0, disk); }
-static void putMoreAtari(unsigned drive, struct ArqDisk* disk) { atariInsert(drive, disk); }
+// --- The other computers
+
 static struct ArqDisk* looked;
 static void putLooked(struct ArqDisk* disk, unsigned side) { (void) side; looked = disk; }
 static int64_t playersTime(void);
 
-static bool isAtari(const struct retro_game_info* game) {
-	bool const asked = optionIs(environ_cb, "arq_m68k_model", "st");
-	if (!game || !game->path || arqHasExtension(game->path, "lha") || cdsIs(game->path)) {
-		return asked && !game;
-	}
-	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putLooked, .kind = &atariDisks };
-	bool atari = false;
+static bool look(const struct retro_game_info* game, const struct Computer* computer) {
+	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putLooked, .kind = computer->disks };
 	looked = NULL;
-	if (disksOpen(environ_cb, logger, game, &how) && looked) {
-		unsigned const machines = arqDiskPlatforms(looked);
-		enum ArqDiskKind const kind = arqDiskKind(looked);
-		atari = kind != ARQ_DISK_ADF && (kind == ARQ_DISK_SECTORS || (machines ? machines & 1u << ARQ_DISK_ATARI_ST && (asked || !(machines & 1u << ARQ_DISK_AMIGA)) : asked));
-	}
-	if (atari) {
-		atariLook(environ_cb, looked, game->path);
-	}
-	disksForget();
-	return atari;
+	return disksOpen(environ_cb, logger, game, &how) && looked;
 }
 
-static bool loadAtari(const struct retro_game_info* game) {
-	if (!atariStart(environ_cb, logger, playersTime())) {
+// Which a game's disk is for, or was asked for with one that doesn't say, or with none: NULL for an Amiga
+static const struct Computer* computerFor(const struct retro_game_info* game) {
+	bool const asked = optionIs(environ_cb, "arq_m68k_model", "st"), askedSharp = optionIs(environ_cb, "arq_m68k_model", "x68000");
+	if (!game || !game->path || arqHasExtension(game->path, "lha") || cdsIs(game->path)) {
+		return game ? NULL : asked ? &atari : askedSharp ? &sharp : NULL;
+	}
+	const struct Computer* found = NULL;
+	if (look(game, &atari)) {
+		unsigned const machines = arqDiskPlatforms(looked);
+		enum ArqDiskKind const kind = arqDiskKind(looked);
+		if (kind == ARQ_DISK_SECTORS || (kind != ARQ_DISK_ADF && kind != ARQ_DISK_D88 && (machines ? machines & 1u << ARQ_DISK_ATARI_ST && (asked || !(machines & 1u << ARQ_DISK_AMIGA)) : asked))) {
+			atari.look(environ_cb, looked, game->path);
+			found = &atari;
+		}
+	}
+	disksForget();
+	if (!found) {
+		found = look(game, &sharp) && arqDiskKind(looked) == ARQ_DISK_D88 ? &sharp : NULL;
+		disksForget();
+	}
+	return found;
+}
+
+static void putOther(struct ArqDisk* disk, unsigned side) { (void) side; other->insert(0, disk); }
+static void putMoreOther(unsigned drive, struct ArqDisk* disk) { other->insert(drive, disk); }
+
+static bool loadOther(const struct retro_game_info* game) {
+	if (!other->start(environ_cb, logger, playersTime())) {
+		other = NULL;
 		return false;
 	}
 	size_t blankSize;
-	const uint8_t* const blank = atariBlank(&blankSize);
-	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putAtari, .kind = &atariDisks,
-		.blank = blank, .blankSize = blankSize, .more = atariDrives(environ_cb) - 1, .insertMore = putMoreAtari };
+	const uint8_t* const blank = other->blank(&blankSize);
+	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putOther, .kind = other->disks,
+		.blank = blank, .blankSize = blankSize, .more = other->drives(environ_cb) - 1, .insertMore = putMoreOther };
 	if (game && !disksOpen(environ_cb, logger, game, &how)) {
-		atariStop();
-		arqLoadError(environ_cb, logger, "arqM68K", "this isn't an Atari ST disk it can read");
+		arqLoadError(environ_cb, logger, "arqM68K", "this isn't %s disk it can read", other->disk);
+		other->stop();
+		other = NULL;
 		return false;
 	}
 	loaded = true;
@@ -847,8 +867,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	optionsRefresh(environ_cb);
-	if (isAtari(game)) {
-		return loadAtari(game);
+	other = computerFor(game);
+	if (other) {
+		return loadOther(game);
 	}
 	chooseModel();
 	bool const cd = game && game->path && cdsIs(game->path);
@@ -928,14 +949,17 @@ void retro_unload_game(void) {
 	hardClose();
 	cdsClose();
 	disksClose();
-	atariStop();
+	if (other) {
+		other->stop();
+		other = NULL;
+	}
 	loaded = false;
 }
 
 void retro_reset(void) {
-	if (atariOn()) {
-		disksDrives(atariDrives(environ_cb) - 1);
-		atariReset();
+	if (other) {
+		disksDrives(other->drives(environ_cb) - 1);
+		other->reset();
 		return;
 	}
 	ami.ntsc = ntsc();
@@ -946,11 +970,11 @@ void retro_reset(void) {
 	tellSpeed();
 }
 
-static size_t machineStateSize(void) { return atariOn() ? atariStateSize() : amiStateSize(&ami); }
+static size_t machineStateSize(void) { return other ? other->stateSize() : amiStateSize(&ami); }
 size_t retro_serialize_size(void) { return loaded ? machineStateSize() + OSK_STATE_SIZE + disksStateSize() : 0; }
 
 bool retro_serialize(void* data, size_t size) {
-	if (!loaded || size < retro_serialize_size() || !(atariOn() ? atariSave(data) : amiSaveState(&ami, data))) {
+	if (!loaded || size < retro_serialize_size() || !(other ? other->save(data) : amiSaveState(&ami, data))) {
 		return false;
 	}
 	oskSave((uint8_t*) data + machineStateSize());
@@ -960,7 +984,7 @@ bool retro_serialize(void* data, size_t size) {
 bool retro_unserialize(const void* data, size_t size) {
 	// (The disks first: the machine's part has a place on the one that's in)
 	if (!loaded || size < retro_serialize_size() ||
-		!disksLoad((const uint8_t*) data + machineStateSize() + OSK_STATE_SIZE, disksStateSize()) || !(atariOn() ? atariLoad(data, machineStateSize()) : amiLoadState(&ami, data, machineStateSize()))) {
+		!disksLoad((const uint8_t*) data + machineStateSize() + OSK_STATE_SIZE, disksStateSize()) || !(other ? other->load(data, machineStateSize()) : amiLoadState(&ami, data, machineStateSize()))) {
 		return false;
 	}
 	oskLoad((const uint8_t*) data + machineStateSize(), OSK_STATE_SIZE);
@@ -973,18 +997,18 @@ void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 }
 
 // (The CD32's own memory for its games' saves, and the CDTV's)
-static bool saves(unsigned id) { return loaded && !atariOn() && (ami.model == AMI_CD32 || ami.model == AMI_CDTV) && id == RETRO_MEMORY_SAVE_RAM; }
+static bool saves(unsigned id) { return loaded && !other && (ami.model == AMI_CD32 || ami.model == AMI_CDTV) && id == RETRO_MEMORY_SAVE_RAM; }
 void* retro_get_memory_data(unsigned id) {
 	size_t size;
-	if (atariOn()) {
-		return id == RETRO_MEMORY_SYSTEM_RAM ? atariRam(&size) : NULL;
+	if (other) {
+		return !loaded ? NULL : id == RETRO_MEMORY_SYSTEM_RAM ? other->ram(&size) : id == RETRO_MEMORY_SAVE_RAM && other->kept ? other->kept(&size) : NULL;
 	}
 	return saves(id) ? ami.model == AMI_CDTV ? ami.m.cdtv.kept : ami.m.akiko.nvram : loaded && id == RETRO_MEMORY_SYSTEM_RAM ? ami.chip : NULL;
 }
 size_t retro_get_memory_size(unsigned id) {
 	size_t size = 0;
-	if (atariOn()) {
-		return id == RETRO_MEMORY_SYSTEM_RAM && atariRam(&size) ? size : 0;
+	if (other) {
+		return retro_get_memory_data(id) && (id == RETRO_MEMORY_SYSTEM_RAM ? other->ram(&size) : other->kept(&size)) ? size : 0;
 	}
 	return saves(id) ? ami.model == AMI_CDTV ? CDTV_KEPT : AKIKO_NVRAM : loaded && id == RETRO_MEMORY_SYSTEM_RAM ? amiModels[ami.model].chipSize : 0;
 }
