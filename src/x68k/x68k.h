@@ -83,6 +83,7 @@ struct X68 {
 	struct X68State {
 		uint64_t clock, next;    // the processor's clocks, and when something else next happens
 		uint8_t low;             // the ROM's still at 0
+		bool settled;            // the battery-backed settings have been seen to since the reset
 		uint8_t area, contrast, port3, keyControl, sramOpen, off;
 		// The CRTC
 		uint16_t crtc[24];

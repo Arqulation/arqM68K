@@ -173,6 +173,11 @@ int main(int argc, char** argv) {
 		for (int i = 0; i < 24; i++) {
 			printf(" %X", x68.m.crtc[i]);
 		}
+		for (int i = 0; i < 4; i++) {
+			const struct X68Dma* const c = &x68.m.dma[i];
+			printf("\ndma %d csr %02X cer %02X dcr %02X ocr %02X scr %02X ccr %02X mtc %04X mar %06X dar %06X btc %04X bar %06X cpr %d", i, c->csr, c->cer, c->dcr, c->ocr, c->scr, c->ccr, c->mtc, c->mar, c->dar, c->btc,
+				c->bar, c->cpr);
+		}
 		printf("\ncontrast %d shown %dx%d operation %X video %X %X %X background %X %X\ngraphics", x68.m.contrast, x68.width, x68.height, x68.m.operation, x68.m.video[0], x68.m.video[1], x68.m.video[2], x68.m.background[4], x68.m.background[8]);
 		for (int i = 100; i < 132; i++) {
 			printf(" %04X", x68.graphics[((y + x68.m.crtc[13]) & 511) << 9 | ((i + x68.m.crtc[12]) & 511)]);

@@ -698,7 +698,33 @@ void x68Events(struct X68* x) {
 	m->next = next > m->clock ? next : m->clock + 1;
 }
 
+// The system takes the size of the memory from its battery-backed settings, and never looks for itself. Its ROM fills empty ones from a table
+// of its own that says 1 MB, and an owner who fitted more put that right with a program. So: the same table, and what's really fitted.
+// (Not before the first frame, as a frontend puts back what it kept only after it's loaded the game.)
+static void settle(struct X68* x) {
+	enum { WORDS = 46, SIZE_AT = 4, USED = 0x100 / 2 };    // (the ROM copies 91 bytes; the last word's low byte is 0)
+	static const uint16_t mark[4] = { 0x8277, 0x3638, 0x3030, 0x3057 };
+	x->m.settled = true;
+	if (memcmp(x->sram, mark, sizeof(mark)) != 0) {
+		size_t at = 0;
+		while (at + WORDS <= X68_IPL_SIZE / 2 && memcmp(&x->ipl[at], mark, sizeof(mark)) != 0) {
+			at++;
+		}
+		if (at + WORDS > X68_IPL_SIZE / 2) {
+			return;
+		}
+		memcpy(x->sram, &x->ipl[at], WORDS * sizeof(uint16_t));
+		x->sram[WORDS - 1] &= 0xFF00;
+		x->sram[USED] = 0;
+	}
+	x->sram[SIZE_AT] = (uint16_t) (x->ramSize >> 16);
+	x->sram[SIZE_AT + 1] = (uint16_t) x->ramSize;
+}
+
 void x68RunFrame(struct X68* x) {
+	if (!x->m.settled) {
+		settle(x);
+	}
 	x->frameDone = false;
 	x->soundFrames = 0;
 	x->m.mouse.x += x->input.mouseX;

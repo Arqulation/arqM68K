@@ -280,7 +280,7 @@ static void put(struct X68* x, unsigned at, uint8_t v) {
 	case 0x06: c->scr = v & 15; break;
 	case 0x07:
 		c->ccr = (uint8_t) ((v & (HLT | INT)) | (c->ccr & (STR | CNT)));
-		if (v & SAB) {
+		if ((v & SAB) && ((c->ccr & STR) || (c->csr & ACT))) {    // (there's nothing to abort in one that rests)
 			fails(x, c, ERROR_ABORT);
 			break;
 		}
