@@ -62,10 +62,16 @@ static void frame(int n) {
 	long const mouse = at("MOUSE", n, 8) + 5050, down = mouse / 100 - 50;
 	x68.input.mouseX = (int) (mouse % 100 - 50), x68.input.mouseY = (int) down;
 	x68RunFrame(&x68);
-	for (int y = 0; y < x68.height; y++) {
+	static int bare = -1; // NOHASH: no checksums, for timing
+	if (bare < 0) {
+		bare = getenv("NOHASH") != NULL;
+	}
+	for (int y = 0; y < x68.height && !bare; y++) {
 		crcPicture = (uint32_t) crc32(crcPicture, (const uint8_t*) (x68.picture + y * X68_WIDTH), (unsigned) x68.width * 4);
 	}
-	crcSound = (uint32_t) crc32(crcSound, (const uint8_t*) x68.samples, (unsigned) x68.soundFrames * 4);
+	if (!bare) {
+		crcSound = (uint32_t) crc32(crcSound, (const uint8_t*) x68.samples, (unsigned) x68.soundFrames * 4);
+	}
 	if (wave) {
 		fwrite(x68.samples, 4, (size_t) x68.soundFrames, wave);
 	}
@@ -188,6 +194,11 @@ int main(int argc, char** argv) {
 				printf(" %04X", x68.text[n][((y + x68.m.crtc[11]) & 1023) << 6 | i]);
 			}
 		}
+		int drawn = 0, written = 0;
+		for (int i = 0; i < 512 * 512; i++) {
+			drawn += x68.graphics[i] != 0, written += x68.text[0][i & 0xFFFF] != 0;
+		}
+		printf("\n%d words of graphics aren't 0, %d of the first text plane", drawn, written / 4);
 		printf("\ngraphics' colours");
 		for (int i = 0; i < 16; i++) {
 			printf(" %04X", x68.m.graphicPalette[i]);
@@ -197,6 +208,12 @@ int main(int argc, char** argv) {
 			printf(" %04X", x68.m.textPalette[i]);
 		}
 		printf("\n");
+	}
+	if (getenv("GRAPHICS")) {
+		FILE* const f = fopen(getenv("GRAPHICS"), "wb");
+		if (f) {
+			fwrite(x68.graphics, 2, 512 * 512, f), fclose(f);
+		}
 	}
 	if (getenv("PEEK")) {
 		uint32_t const from = (uint32_t) strtoul(getenv("PEEK"), NULL, 16);
