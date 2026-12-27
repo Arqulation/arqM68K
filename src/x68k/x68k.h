@@ -44,6 +44,7 @@ struct X68Scc {
 	uint8_t wr[2][16];           // channel A (the serial port) and B (the mouse)
 	uint8_t fifo[3], count;      // what B's received
 	uint8_t vector, master;
+	bool inService;        // its interrupt was acknowledged: no other comes until the program ends it with a command
 };
 
 struct X68Mouse {

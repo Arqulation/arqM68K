@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
 		for (int i = 0; i < 24; i++) {
 			printf(" %X", x68.m.crtc[i]);
 		}
-		printf("\nvideo %X %X %X background %X %X\ngraphics", x68.m.video[0], x68.m.video[1], x68.m.video[2], x68.m.background[4], x68.m.background[8]);
+		printf("\ncontrast %d shown %dx%d operation %X video %X %X %X background %X %X\ngraphics", x68.m.contrast, x68.width, x68.height, x68.m.operation, x68.m.video[0], x68.m.video[1], x68.m.video[2], x68.m.background[4], x68.m.background[8]);
 		for (int i = 100; i < 132; i++) {
 			printf(" %04X", x68.graphics[((y + x68.m.crtc[13]) & 511) << 9 | ((i + x68.m.crtc[12]) & 511)]);
 		}

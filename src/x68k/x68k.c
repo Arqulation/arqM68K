@@ -348,6 +348,10 @@ static void sccWrite(struct X68* x, unsigned at, uint8_t v) {
 	s->pointer = 0;
 	if (!reg) {
 		s->pointer = (uint8_t) ((v & 7) | ((v >> 3 & 7) == 1 ? 8 : 0));
+		if ((v >> 3 & 7) == 7) {
+			s->inService = false;    // "reset highest IUS"
+			x->m.next = x->m.clock;
+		}
 		return;
 	}
 	uint8_t const was = s->wr[b][reg];
@@ -358,6 +362,7 @@ static void sccWrite(struct X68* x, unsigned at, uint8_t v) {
 		s->master = v;
 		if (v >> 6 == 3 || v >> 6 == (b ? 1 : 2)) {
 			s->count = 0;
+			s->inService = false;
 		}
 	} else if (reg == 5 && b && (v & 2) && !(was & 2)) {
 		mouseAsked(x);    // RTS falls
@@ -372,7 +377,7 @@ int x68Interrupt(struct X68* x, unsigned mask) {
 	if (mask < 6 && mfpAsks(&m->mfp)) {
 		return 6;
 	}
-	if (mask < 5 && m->scc.count && sccVector(&m->scc) >= 0) {
+	if (mask < 5 && !m->scc.inService && sccVector(&m->scc) >= 0) {
 		return 5;
 	}
 	if (mask < 3 && ((m->dma[0].ccr | m->dma[1].ccr | m->dma[2].ccr | m->dma[3].ccr) & 8) && x68DmaVector(x, false) >= 0) {
@@ -391,7 +396,11 @@ int x68Acknowledge(struct X68* x, int level) {
 		v = mfpAcknowledge(&m->mfp);
 		m->next = m->clock;
 		break;
-	case 5: v = sccVector(&m->scc); break;
+	case 5:
+		v = sccVector(&m->scc);
+		m->scc.inService = v >= 0;
+		m->next = m->clock;
+		break;
 	case 3: v = x68DmaVector(x, true); break;
 	case 1: {
 		bool const controller = m->ioWaiting & IO_FDC && m->ioMask & 4;
