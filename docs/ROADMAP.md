@@ -84,8 +84,9 @@ every game of its kind starts and answers input.
 ## 6. The Atari ST
 
 - [x] The ST with floppy disks: the Shifter, the MMU and GLUE, the 68901, the YM2149 and the disk controller, and the keyboard
-  by its protocol
-- [ ] The keyboard's own processor, for the programs some games send it; the YM2149's finer envelope steps
+  by its protocol; the YM2149's envelope has its finer steps
+- [ ] The keyboard's own processor, for programs sent to it. None of 314 games sends one in its first 8,000 frames, and the
+  keyboard's ROM is needed too
 - [x] The Mega ST: its blitter and clock
 - [x] The STE: 4,096 colours, scrolling, wider lines, sampled sound, its volumes and tone controls (between 50 Hz and 15 kHz
   their curve is a guess). Left: something to plug into the extra controller ports
