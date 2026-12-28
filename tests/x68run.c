@@ -252,19 +252,30 @@ int main(int argc, char** argv) {
 	}
 	if (getenv("STATES")) {
 		uint8_t* const state = malloc(x68StateSize(&x68));
-		uint32_t was[2];
+		uint32_t each[100][2];
+		int first = -1, wrong = 0, pictures = 0;
 		x68SaveState(&x68, state);
 		for (int pass = 0; pass < 2; pass++) {
-			crcPicture = crcSound = 0;
 			for (int n = 0; n < 100; n++) {
+				crcPicture = crcSound = 0;
 				frame(frames + n);
+				if (!pass) {
+					each[n][0] = crcPicture, each[n][1] = crcSound;
+				} else if (each[n][0] != crcPicture || each[n][1] != crcSound) {
+					first = first < 0 ? n : first;
+					wrong++;
+					pictures += each[n][0] != crcPicture;
+				}
 			}
 			if (!pass) {
-				was[0] = crcPicture, was[1] = crcSound;
 				x68LoadState(&x68, state, x68StateSize(&x68));
 			}
 		}
-		printf("states: %s\n", was[0] == crcPicture && was[1] == crcSound ? "same" : "DIFFERENT");
+		if (first < 0) {
+			printf("states: same\n");
+		} else {
+			printf("states: DIFFERENT in %d frames from %d on, %d of them pictures (mode %03X)\n", wrong, first, pictures, x68.m.crtc[20]);
+		}
 	}
 	return 0;
 }

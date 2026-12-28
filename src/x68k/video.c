@@ -63,7 +63,7 @@ static void clearLine(struct X68* x, unsigned y) {
 struct Line {
 	uint32_t* out;
 	const uint32_t* colors;
-	int width;
+	int width, from;             // the dots before that one stay as they are
 	unsigned y;
 	uint16_t crtc[24], video[3];
 	bool spritesOn;
@@ -316,11 +316,10 @@ static void plainLine(const struct Line* m, uint32_t* restrict out, int width, c
 	}
 }
 
-static void drawLine(const struct Line* m) {
+static void drawDots(const struct Line* m, uint32_t* out) {
 	static uint8_t textRoom[X68_WIDTH + 2 * MARGIN];
 	uint8_t* const text = textRoom + MARGIN;
 	const uint8_t* const sprites = m->spriteRoom + MARGIN;
-	uint32_t* const out = m->out;
 	int const width = m->width;
 	static struct Pages pages;
 	uint16_t const order = m->video[1], how = m->video[2];
@@ -393,6 +392,16 @@ static void drawLine(const struct Line* m) {
 		}
 		out[i] = m->colors[color];
 	}
+}
+
+static void drawLine(const struct Line* m) {
+	static uint32_t rest[X68_WIDTH];
+	if (!m->from) {
+		drawDots(m, m->out);
+		return;
+	}
+	drawDots(m, rest);
+	memcpy(m->out + m->from, rest + m->from, (size_t) (m->width - m->from) * sizeof(uint32_t));
 }
 
 // --- The second core
@@ -485,16 +494,36 @@ static const uint16_t* kept(uint16_t* copy, const uint16_t* from, size_t count, 
 	return copy;
 }
 
-static void fill(const struct X68* x, struct Line* l, uint32_t* out, int width, unsigned y, bool own) {
+// The line that's being shown: a color or a layer that changes under way does so from that dot on. The scrolls and the
+// sprites stay as they were when it began.
+static struct {
+	bool on;
+	uint64_t at;                 // when its first dot was
+	const struct Line* line;     // as last drawn
+	int changed;                 // where what's been written since counts from, or its width
+} shown;
+
+static void fill(const struct X68* x, struct Line* l, uint32_t* out, int width, unsigned y, int from, bool own) {
 	const struct X68State* const m = &x->m;
-	l->out = out, l->colors = x->colors, l->width = width, l->y = y;
-	memcpy(l->crtc, m->crtc, sizeof(l->crtc));
+	bool const sprites = from && shown.line->video[2] & 0x40;
+	if (from && l != shown.line) {
+		memcpy(l->crtc, shown.line->crtc, sizeof(l->crtc));
+		if (sprites) {
+			l->spritesOn = shown.line->spritesOn;
+			memcpy(l->spriteRoom, shown.line->spriteRoom, sizeof(l->spriteRoom));
+		}
+	} else if (!from) {
+		memcpy(l->crtc, m->crtc, sizeof(l->crtc));
+	}
+	l->out = out, l->colors = x->colors, l->width = width, l->y = y, l->from = from;
 	memcpy(l->video, m->video, sizeof(l->video));
-	l->spritesOn = m->video[2] & 0x40 && spriteLine(x, l->spriteRoom + MARGIN, width, y);
+	if (!sprites) {
+		l->spritesOn = m->video[2] & 0x40 && spriteLine(x, l->spriteRoom + MARGIN, width, y);
+	}
 	l->graphicPalette = kept(l->graphicPaletteCopy, m->graphicPalette, 256, own);
 	l->textPalette = kept(l->textPaletteCopy, m->textPalette, 256, own);
 	if (m->video[2] & 0x20) {
-		unsigned const row = ((m->crtc[11] + y) & 1023) << 6;
+		unsigned const row = ((l->crtc[11] + y) & 1023) << 6;
 		for (int n = 0; n < 4; n++) {
 			l->text[n] = kept(l->textCopy[n], &x->text[n][row], 64, own);
 		}
@@ -502,13 +531,53 @@ static void fill(const struct X68* x, struct Line* l, uint32_t* out, int width, 
 	if (m->video[2] & 0x1F) {
 		unsigned const pages = m->video[0] & 4 ? 1 : 4;
 		for (unsigned n = 0; n < pages; n++) {
-			unsigned const row = (m->crtc[13 + n * 2] + y) & 511;
+			unsigned const row = (l->crtc[13 + n * 2] + y) & 511;
 			unsigned same = 0;
-			while (same < n && ((m->crtc[13 + same * 2] + y) & 511) != row) {
+			while (same < n && ((l->crtc[13 + same * 2] + y) & 511) != row) {
 				same++;
 			}
 			l->pages[n] = same < n ? l->pages[same] : kept(l->pagesCopy[n], &x->graphics[row << 9], 512, own);
 		}
+	}
+}
+
+static void draw(struct X68* x, uint32_t* out, int width, unsigned y, int from) {
+	if (secondThere(x)) {
+		if (second.put == second.free) {
+			secondWait(LINES / 2);
+		}
+		struct Line* const line = &second.lines[second.put % LINES];
+		fill(x, line, out, width, y, from, true);
+		shown.line = line;
+		if (++second.put - second.given >= GIVE) {
+			secondWait(LINES);
+		}
+	} else {
+		static struct Line line;
+		fill(x, &line, out, width, y, from, false);
+		shown.line = &line;
+		drawLine(&line);
+	}
+}
+
+static void drawRest(struct X68* x) {
+	const struct Line* const l = shown.line;
+	if (shown.on && shown.changed < l->width) {
+		draw(x, l->out, l->width, l->y, shown.changed);
+		shown.changed = shown.line->width;
+	}
+}
+
+// Before a color or a layer changes
+static void changes(struct X68* x) {
+	if (!shown.on) {
+		return;
+	}
+	uint64_t const now = x->m.clock << 16;
+	int const dot = now > shown.at ? (int) ((now - shown.at) * 8 / across(x, 1)) : 0;
+	if (dot != shown.changed) {
+		drawRest(x);
+		shown.changed = dot ? dot : 1;
 	}
 }
 
@@ -547,21 +616,11 @@ static void showLine(struct X68* x) {
 	x->nextWidth = width > x->nextWidth ? width : x->nextWidth;
 	x->nextHeight = (int) row + 1 > x->nextHeight ? (int) row + 1 : x->nextHeight;
 	uint32_t* const out = &x->picture[row * X68_WIDTH];
-	if (secondThere(x)) {
-		if (second.put == second.free) {
-			secondWait(LINES / 2);
-		}
-		fill(x, &second.lines[second.put % LINES], out, width, row, true);
-		if (++second.put - second.given >= GIVE) {
-			secondWait(LINES);
-		}
-	} else {
-		static struct Line line;
-		fill(x, &line, out, width, row, false);
-		drawLine(&line);
-	}
+	draw(x, out, width, row, 0);
 	if (m->clearing) {
 		clearLine(x, row);
+	} else {
+		shown.on = true, shown.changed = width;
 	}
 }
 
@@ -611,11 +670,14 @@ void x68VideoRun(struct X68* x) {
 			break;
 		case X68_SHOWN:
 			if (m->mfp.pins & PIN_SHOWN) {
+				shown.at = when;
 				showLine(x);
 			}
 			to = m->lineAt + across(x, last < total ? last : total - 1);
 			break;
 		default:
+			drawRest(x);
+			shown.on = false;
 			if (m->operation & RASTER_COPY) {
 				rasterCopy(x);
 			}
@@ -744,7 +806,11 @@ void x68VideoWrite(struct X68* x, uint32_t at, uint16_t v, bool upper, bool lowe
 		unsigned const n = at & 0xFFF;
 		uint16_t* const p = n < 0x200 ? &m->graphicPalette[n >> 1] : n < 0x400 ? &m->textPalette[(n - 0x200) >> 1] : n < 0x700 ? &m->video[(n >> 8) - 4] : NULL;
 		if (p) {
-			*p = put16(*p, v, upper, lower);
+			uint16_t const now = put16(*p, v, upper, lower);
+			if (now != *p) {
+				changes(x);
+				*p = now;
+			}
 		}
 		return;
 	}
@@ -759,6 +825,7 @@ void x68VideoWrite(struct X68* x, uint32_t at, uint16_t v, bool upper, bool lowe
 void x68VideoPower(struct X68* x) {
 	static uint16_t const start[24] = { 0x5B, 0x09, 0x11, 0x51, 0x237, 0x05, 0x28, 0x228, 0x1B };
 	struct X68State* const m = &x->m;
+	shown.on = false;
 	memcpy(m->crtc, start, sizeof(start));
 	m->crtc[20] = 0x15;
 	m->phase = X68_FRONT;
