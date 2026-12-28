@@ -644,7 +644,13 @@ static const struct Computer* computerFor(const struct retro_game_info* game) {
 	}
 	char hard[4096];
 	if (hardIn(game, hard, sizeof(hard))) {
-		return &sharp;
+		uint8_t start[2048];
+		FILE* const f = fopen(hard, "rb");
+		size_t const size = f ? fread(start, 1, sizeof(start), f) : 0;
+		if (f) {
+			fclose(f);
+		}
+		return !sharp.itsHard(start, size) && atari.itsHard(start, size) ? &atari : &sharp;
 	}
 	const struct Computer* found = NULL;
 	if (look(game, &atari)) {

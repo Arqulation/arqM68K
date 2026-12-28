@@ -905,11 +905,7 @@ bool x68LoadState(struct X68* x, const void* in, size_t size) {
 	}
 	memcpy(&h, p, sizeof(h)), p += sizeof(h);
 	static const char mark[8] = { MARK };
-	uint64_t disk = 0;
-	if (x->hard.data) {
-		memcpy(&disk, (const uint8_t*) in + bodySize(x) - sizeof(x->hard.kept), sizeof(disk));
-	}
-	if (memcmp(h.mark, mark, sizeof(mark)) || (x->hard.data && disk != x->hard.kept.disk) || h.size != bodySize(x) || h.ramSize != x->ramSize || h.hz != x->hz || h.cpuSize != x68CpuStateSize()) {
+	if (memcmp(h.mark, mark, sizeof(mark)) || (x->hard.data && !hardIts(&x->hard, (const uint8_t*) in + bodySize(x) - sizeof(x->hard.kept))) || h.size != bodySize(x) || h.ramSize != x->ramSize || h.hz != x->hz || h.cpuSize != x68CpuStateSize()) {
 		return false;
 	}
 	x68CpuStateLoad(p), p += h.cpuSize;
@@ -920,16 +916,7 @@ bool x68LoadState(struct X68* x, const void* in, size_t size) {
 	memcpy(x->patterns, p, sizeof(x->patterns)), p += sizeof(x->patterns);
 	memcpy(x->ram, p, x->ramSize), p += x->ramSize;
 	if (x->hard.data) {
-		// (Run-ahead loads one every frame, with nothing written in between)
-		struct X68Kept* const k = &x->hard.kept;
-		if (memcmp(k, p, offsetof(struct X68Kept, data)) || memcmp(k->data, p + offsetof(struct X68Kept, data), k->count * sizeof(*k->data))) {
-			memcpy(k, p, sizeof(*k));
-			k->count = k->count <= X68_KEPT ? k->count : 0;
-			for (uint32_t i = 0; i < k->count; i++) {
-				k->at[i] = k->at[i] < x->hard.sectors ? k->at[i] : 0;
-			}
-			x->hard.writes++;
-		}
+		hardLoad(&x->hard, p);
 	}
 	struct X68State* const m = &x->m;
 	mfpLoaded(&m->mfp);

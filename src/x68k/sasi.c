@@ -10,39 +10,11 @@
 
 enum { REQ = 1, BSY = 2, IN = 4, COMMAND = 8, MESSAGE = 16 };
 enum { FREE = 0, SELECTED = BSY, COMMANDS = BSY | COMMAND, DATA_OUT = BSY, DATA_IN = BSY | IN, STATUS = BSY | IN | COMMAND, MESSAGES = BSY | IN | COMMAND | MESSAGE };
-enum { SECTOR = X68_HARD_SECTOR, BAD = 2 };
+enum { SECTOR = HARD_BLOCK, BAD = 2 };
 enum { NOT_READY = 0x04, UNKNOWN = 0x20, PAST_END = 0x21 };
 
-static struct X68Hard* driveOf(struct X68* x) {
+static struct Hard* driveOf(struct X68* x) {
 	return x->hard.data && !(x->m.sasi.command[1] >> 5) ? &x->hard : NULL;
-}
-
-static uint32_t keptAt(const struct X68Kept* k, uint32_t sector) {
-	uint32_t n = 0;
-	while (n < k->count && k->at[n] != sector) {
-		n++;
-	}
-	return n;
-}
-
-const uint8_t* x68HardSector(const struct X68* x, uint32_t sector) {
-	const struct X68Kept* const k = &x->hard.kept;
-	uint32_t const n = keptAt(k, sector);
-	return n < k->count ? k->data[n] : x->hard.data + (size_t) sector * X68_HARD_SECTOR;
-}
-
-void x68HardStore(struct X68* x, uint32_t sector, const uint8_t* data) {
-	struct X68Hard* const h = &x->hard;
-	uint32_t const n = keptAt(&h->kept, sector);
-	if (n < X68_KEPT) {
-		h->kept.count += n == h->kept.count;
-		h->kept.at[n] = sector;
-		memcpy(h->kept.data[n], data, X68_HARD_SECTOR);
-	} else {
-		memcpy(h->data + (size_t) sector * X68_HARD_SECTOR, data, X68_HARD_SECTOR);
-		h->over[sector >> 3] |= (uint8_t) (1 << (sector & 7));
-	}
-	h->writes++;
 }
 
 static void phase(struct X68* x, uint8_t to, uint32_t microseconds) {
@@ -70,15 +42,15 @@ static void ends(struct X68* x, uint8_t error) {
 // The next sector to read into the buffer, or room for the next to be written
 static void sector(struct X68* x, uint32_t microseconds) {
 	struct X68Sasi* const s = &x->m.sasi;
-	const struct X68Hard* const h = driveOf(x);
+	const struct Hard* const h = driveOf(x);
 	if (!s->left) {
 		ends(x, 0);
-	} else if (s->sector >= h->sectors) {
+	} else if (s->sector >= h->blocks) {
 		ends(x, PAST_END | 0x80);
 	} else {
 		s->length = SECTOR;
 		if (s->command[0] == 8) {
-			memcpy(s->buffer, x68HardSector(x, s->sector), SECTOR);
+			memcpy(s->buffer, hardBlock(&x->hard, s->sector), SECTOR);
 		}
 		phase(x, s->command[0] == 8 ? DATA_IN : DATA_OUT, microseconds);
 	}
@@ -120,7 +92,7 @@ static void dataDone(struct X68* x) {
 	struct X68Sasi* const s = &x->m.sasi;
 	if (s->command[0] == 8 || s->command[0] == 10) {
 		if (s->command[0] == 10) {
-			x68HardStore(x, s->sector, s->buffer);
+			hardStore(&x->hard, s->sector, s->buffer);
 		}
 		s->sector++;
 		s->left--;

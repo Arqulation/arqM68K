@@ -118,7 +118,7 @@ int main(int argc, char** argv) {
 	}
 	if (getenv("HARD")) {
 		x68.hard.data = load(getenv("HARD"), &size);
-		x68.hard.sectors = (uint32_t) (size / 256);
+		x68.hard.blocks = (uint32_t) (size / 256);
 		x68.hard.over = calloc(1, size / 2048 + 1);
 	}
 	x68Power(&x68);
@@ -173,8 +173,8 @@ int main(int argc, char** argv) {
 	if (getenv("HARD")) {
 		printf("hard disk: %u writes, %u sectors kept\n", x68.hard.writes, x68.hard.kept.count);
 		FILE* const f = getenv("HARDOUT") ? fopen(getenv("HARDOUT"), "wb") : NULL;
-		for (uint32_t n = 0; f && n < x68.hard.sectors; n++) {
-			fwrite(x68HardSector(&x68, n), 1, X68_HARD_SECTOR, f);
+		for (uint32_t n = 0; f && n < x68.hard.blocks; n++) {
+			fwrite(hardBlock(&x68.hard, n), 1, HARD_BLOCK, f);
 		}
 		if (f) {
 			fclose(f);

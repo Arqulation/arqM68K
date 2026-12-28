@@ -34,6 +34,8 @@ struct Computer {
 	// Starts it, with the player's date and time in seconds since 2000 began: false, with the frontend told why, when it can't.
 	// (Its disks go in after.)
 	bool (*start)(retro_environment_t environ, retro_log_printf_t log, int64_t time);
+	// Whether a hard disk's image is one of its own, by its first 2 KB; NULL if it takes none. It's asked before the start
+	bool (*itsHard)(const uint8_t* data, size_t size);
 	// A hard disk's image, after the start: false, with the frontend told why, if it isn't one of its own. NULL if it takes none
 	bool (*hard)(retro_environment_t environ, retro_log_printf_t log, const struct retro_game_info* game);
 	void (*stop)(void);

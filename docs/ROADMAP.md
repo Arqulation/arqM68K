@@ -88,7 +88,7 @@ every game of its kind starts and answers input.
 - [ ] The keyboard's own processor, for the programs some games send it; the YM2149's finer envelope steps
 - [x] The Mega ST: its blitter and clock
 - [x] The STE: 4,096 colours, scrolling, wider lines, sampled sound and its volumes. Left: bass and treble, the extra controller ports
-- [ ] Hard disks
+- [x] A hard disk on the DMA port, with floppies beside it. Left: more than one of them
 
 ## 7. The Sharp X68000
 

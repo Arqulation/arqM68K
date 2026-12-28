@@ -31,7 +31,7 @@ add_subdirectory(arqulators)
 
 find_package(Threads REQUIRED)
 add_library(arq_m68k STATIC src/ami/ami.c src/ami/chips.c src/ami/keyboard.c src/ami/ide.c src/ami/scsi.c src/ami/akiko.c src/ami/cdtv.c src/ami/cd.c src/ami/hard.c src/ami/whdload.c src/ami/cpu.c src/ami/cpu20.c src/ami/cpu30.c
-	src/st/st.c src/st/video.c src/st/keyboard.c src/st/start.c src/st/blitter.c src/st/msa.c src/st/cpu.c
+	src/st/st.c src/st/video.c src/st/keyboard.c src/st/start.c src/st/blitter.c src/st/msa.c src/st/hard.c src/st/cpu.c src/hard.c
 	src/x68k/x68k.c src/x68k/video.c src/x68k/dma.c src/x68k/disk.c src/x68k/sasi.c src/x68k/cpu.c)
 target_include_directories(arq_m68k PUBLIC src)
 target_link_libraries(arq_m68k PUBLIC arqulators-m68k arqulators-m68020 arqulators-cia arqulators-mc68901 arqulators-ay8910 arqulators-opm arqulators-msm6242 arqulators-rp5c01 arqulators-floppy arqulators-disc arqulators-lha arqulators-common Threads::Threads)
@@ -60,7 +60,7 @@ add_test(NAME ami COMMAND amitest)
 
 # The libretro core, with Arqulators' libretro pieces (core options, files) and RetroArch's archive reading
 # for games in a .zip or .7z
-add_library(arq_m68k_libretro SHARED libretro/libretro.c libretro/atari.c libretro/sharp.c libretro/cds.c libretro/programs.c)
+add_library(arq_m68k_libretro SHARED libretro/libretro.c libretro/atari.c libretro/sharp.c libretro/harddisk.c libretro/cds.c libretro/programs.c)
 if(ANDROID)
 	set_target_properties(arq_m68k_libretro PROPERTIES OUTPUT_NAME arq_m68k_libretro_android)
 endif()
@@ -72,7 +72,7 @@ target_link_options(arq_m68k_libretro PRIVATE -Wl,--version-script=${ARQULATORS_
 option(ARQ_M68K_APP "Build arq_m68k, the standalone SDL2 app" OFF)
 if(ARQ_M68K_APP)
 	arqulators_app(arq_m68k-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
-		SOURCES libretro/libretro.c libretro/atari.c libretro/sharp.c libretro/cds.c libretro/programs.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
+		SOURCES libretro/libretro.c libretro/atari.c libretro/sharp.c libretro/harddisk.c libretro/cds.c libretro/programs.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
 		LIBS arq_m68k arqulators-disks arqulators-libretro)
 endif()
 

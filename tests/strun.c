@@ -5,7 +5,8 @@
 // strun tos frames [disk [disk]]: runs the ST without a screen, and says what it came to. From the environment: MONO=1, RAM=<KB>, MODEL=1 (Mega ST) or 2 (STE),
 // PICTURE=<file>.ppm at the end, KEYS="frame:scancode ..." (each held for four frames), STICK="frame:value ...", CLICK="frame ...", MOUSE="frame:x+100y ..." (each a frame's move, eight times; x and y from -49 to 49),
 // STATES=1 (saves, runs on, loads and runs again: the same picture and sound?), TRACE=1 (each fifty frames),
-// SWAP=<frame> (the second disk goes in the first drive then), THUMBS=<file> with SHOTS, WAV=<file>, and PEEK=<address in hex>, 16 bytes at the end
+// SWAP=<frame> (the second disk goes in the first drive then), THUMBS=<file> with SHOTS, WAV=<file>, PEEK=<address in hex>, 16 bytes at the end,
+// and HARD=<file> a hard disk (HARDOUT=<file>: as it is at the end)
 #include "disk.h"
 #include "st/st.h"
 
@@ -101,6 +102,11 @@ int main(int argc, char** argv) {
 	st.mono = getenv("MONO") != NULL;
 	st.model = getenv("MODEL") ? (enum StModel) (atoi(getenv("MODEL")) % 3) : ST_ST;
 	st.ramSize = (uint32_t) (getenv("RAM") ? atoi(getenv("RAM")) : 1024) << 10;
+	if (getenv("HARD")) {
+		st.hard.data = load(getenv("HARD"), &size);
+		st.hard.blocks = (uint32_t) (size / HARD_BLOCK);
+		st.hard.over = calloc(1, st.hard.blocks / 8 + 1);
+	}
 	stPower(&st);
 	struct ArqDisk* later = NULL;
 	for (int i = 3; i < argc && i < 5; i++) {
@@ -158,6 +164,16 @@ int main(int argc, char** argv) {
 	printf("strun %d frames, %.2f ms each, pc %06X, picture %08X, %d colours, sound %08X loudest %d\n", frames, ms, stCpuPc(), crcPicture, colors, crcSound, loudest);
 	if (wave) {
 		fclose(wave), wave = NULL;
+	}
+	if (getenv("HARD")) {
+		printf("hard disk: %u writes, %u blocks kept\n", st.hard.writes, st.hard.kept.count);
+		FILE* const f = getenv("HARDOUT") ? fopen(getenv("HARDOUT"), "wb") : NULL;
+		for (uint32_t n = 0; f && n < st.hard.blocks; n++) {
+			fwrite(hardBlock(&st.hard, n), 1, HARD_BLOCK, f);
+		}
+		if (f) {
+			fclose(f);
+		}
 	}
 	if (getenv("PEEK")) {
 		uint32_t const from = (uint32_t) strtoul(getenv("PEEK"), NULL, 16);

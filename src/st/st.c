@@ -84,7 +84,7 @@ static void pins(struct St* st) {
 	bool const serial = (m->acia[0].status | m->acia[1].status) & ACIA_ASKS;
 	// (Without a blitter nothing's on its pin; the STE's samples turn the monitor's over while they play)
 	uint8_t const now = (uint8_t) (0x47 | (st->model == ST_ST || stBlitBusy(st) ? 8 : 0) | (serial ? 0 : 0x10) |
-		(wd179xIntrq(&m->fdc) ? 0 : 0x20) | (st->mono == m->samples.active ? 0x80 : 0));
+		(wd179xIntrq(&m->fdc) || m->hard.asks ? 0 : 0x20) | (st->mono == m->samples.active ? 0x80 : 0));
 	if (now != m->mfp.pins) {
 		stSyncMfp(st);
 		mfpPins(&m->mfp, now);
@@ -176,24 +176,22 @@ static struct Wd179xDrives drives(const struct St* st) {
 	return (struct Wd179xDrives) { .disk = { st->disks[0], st->disks[1] }, .protect = { st->protect[0], st->protect[1] }, .heads = { 2, 2 }, .cylinders = 83, .kind = WD179X_1772 };
 }
 
-static void moveByte(struct St* st, const struct Wd179xDrives* d) {
+bool stDmaByte(struct St* st, uint8_t* v, bool out) {
 	struct StState* const m = &st->m;
 	if (!m->dmaSectors) {
-		wd179xRead(&m->fdc, d, 3);   // (it still takes the byte, and drops it: protections read a sector's label so)
-		return;
+		return false;
 	}
-	if (m->dmaMode & DMA_WRITE) {
+	if (out) {
 		if (!m->dmaFill) {
 			for (int i = 0; i < 16; i++) {
 				m->dmaFifo[i] = ramGet(st, m->dmaAt + (uint32_t) i);
 			}
 			m->dmaAt = (m->dmaAt + 16) & 0xFFFFFE;
 		}
-		wd179xWrite(&m->fdc, d, 3, m->dmaFifo[m->dmaFill]);
+		*v = m->dmaFifo[m->dmaFill];
 		m->dmaFill = (m->dmaFill + 1) & 15;
 	} else {
-		uint8_t const v = wd179xRead(&m->fdc, d, 3);
-		m->dmaFifo[m->dmaFill] = __builtin_expect(m->starting, 0) ? stStartByte(st, v) : v;
+		m->dmaFifo[m->dmaFill] = *v;
 		m->dmaFill = (m->dmaFill + 1) & 15;
 		if (!m->dmaFill) {
 			for (int i = 0; i < 16; i++) {
@@ -205,6 +203,22 @@ static void moveByte(struct St* st, const struct Wd179xDrives* d) {
 	if (++m->dmaBytes == 512) {
 		m->dmaBytes = 0;
 		m->dmaSectors--;
+	}
+	return true;
+}
+
+static void moveByte(struct St* st, const struct Wd179xDrives* d) {
+	struct StState* const m = &st->m;
+	uint8_t v;
+	if (m->dmaMode & DMA_WRITE && m->dmaSectors) {
+		stDmaByte(st, &v, true);
+		wd179xWrite(&m->fdc, d, 3, v);
+		return;
+	}
+	v = wd179xRead(&m->fdc, d, 3);       // (with no count left it still takes the byte, and drops it: protections read a sector's label so)
+	if (m->dmaSectors) {
+		v = __builtin_expect(m->starting, 0) ? stStartByte(st, v) : v;
+		stDmaByte(st, &v, false);
 	}
 }
 
@@ -223,10 +237,14 @@ static void diskRun(struct St* st) {
 			moveByte(st, &d);
 		}
 	}
+	stHardRun(st);
 	pins(st);
 }
 
-static uint64_t diskNext(const struct St* st) { return st->m.diskAt + (st->m.fdc.busy ? 512 : 8192); }
+static uint64_t diskNext(const struct St* st) {
+	uint64_t const next = st->m.diskAt + (st->m.fdc.busy ? 512 : 8192);
+	return st->m.hard.state == 2 && st->m.hard.readyAt < next ? st->m.hard.readyAt : next;
+}
 
 static uint16_t diskRead(struct St* st, uint32_t address) {
 	struct StState* const m = &st->m;
@@ -240,7 +258,9 @@ static uint16_t diskRead(struct St* st, uint32_t address) {
 		return 0xFF00 | m->dmaSectors;
 	}
 	if (m->dmaMode & DMA_HARD) {
-		return 0xFFFF;
+		uint8_t const v = stHardRead(st);
+		pins(st);
+		return m->dmaBus = 0xFF00 | v;
 	}
 	struct Wd179xDrives const d = drives(st);
 	uint8_t const v = wd179xRead(&m->fdc, &d, m->dmaMode >> 1 & 3);
@@ -266,6 +286,10 @@ static void diskWrite(struct St* st, uint32_t address, uint16_t v) {
 		struct Wd179xDrives const d = drives(st);
 		wd179xWrite(&m->fdc, &d, m->dmaMode >> 1 & 3, (uint8_t) v);
 		pins(st);
+	} else {
+		stHardWrite(st, m->dmaMode & 2, (uint8_t) v);
+		pins(st);
+		m->next = m->clock;
 	}
 }
 
@@ -779,7 +803,7 @@ double stClockHz(const struct St* st) { (void) st; return ST_HZ; }
 double stFps(const struct St* st) { return st->mono ? ST_HZ / (224.0 * 501) : st->m.sixty ? ST_HZ / (508.0 * 263) : ST_HZ / (512.0 * 313); }
 
 bool stSetRom(struct St* st, const uint8_t* data, size_t size) {
-	if (size != 192 << 10 && size != 256 << 10) {
+	if (size != 192 << 10 && size != 256 << 10 && size != 512 << 10) {
 		return false;
 	}
 	memcpy(st->rom, data, size);
@@ -811,6 +835,7 @@ void stResetPin(struct St* st) {
 	m->sync = m->shift = 0;
 	resetLater(st);
 	wd179xReset(&m->fdc, &d);
+	stHardReset(st);
 	mfpReset(&m->mfp);
 	psgPower(&m->psg);
 	pins(st);
@@ -827,6 +852,7 @@ static void restart(struct St* st) {
 	m->hbl = m->vbl = 0;
 	resetLater(st);
 	wd179xReset(&m->fdc, &d);
+	stHardReset(st);
 	mfpReset(&m->mfp);
 	psgPower(&m->psg);
 	memset(m->acia, 0, sizeof(m->acia));
@@ -867,18 +893,23 @@ void stReset(struct St* st) {
 
 // --- Save states: a mark, the machine, its memory and the processor
 
-static char const mark[8] = "arqST\0\4";
+static char const mark[8] = "arqST\0\5";
 
-size_t stStateSize(const struct St* st) { return sizeof(mark) + sizeof(uint32_t) + sizeof(st->m) + st->ramSize + stCpuStateSize(); }
+size_t stStateSize(const struct St* st) { return sizeof(mark) + sizeof(uint32_t) + sizeof(st->m) + st->ramSize + stCpuStateSize() + (st->hard.data ? sizeof(st->hard.kept) : 0); }
+
+static uint32_t kindOf(const struct St* st) { return st->ramSize | (uint32_t) st->model | (st->hard.data ? 0x100 : 0); }
 
 bool stSaveState(const struct St* st, void* out) {
 	uint8_t* p = out;
 	memcpy(p, mark, sizeof(mark)), p += sizeof(mark);
-	uint32_t const kind = st->ramSize | (uint32_t) st->model;
+	uint32_t const kind = kindOf(st);
 	memcpy(p, &kind, 4), p += 4;
 	memcpy(p, &st->m, sizeof(st->m)), p += sizeof(st->m);
 	memcpy(p, st->ram, st->ramSize), p += st->ramSize;
-	stCpuStateSave(p);
+	stCpuStateSave(p), p += stCpuStateSize();
+	if (st->hard.data) {
+		memcpy(p, &st->hard.kept, sizeof(st->hard.kept));
+	}
 	return true;
 }
 
@@ -890,12 +921,16 @@ bool stLoadState(struct St* st, const void* in, size_t size) {
 	}
 	p += sizeof(mark);
 	memcpy(&ram, p, 4), p += 4;
-	if (ram != (st->ramSize | (uint32_t) st->model)) {
+	if (ram != kindOf(st) || (st->hard.data && !hardIts(&st->hard, (const uint8_t*) in + stStateSize(st) - sizeof(st->hard.kept)))) {
 		return false;
 	}
 	memcpy(&st->m, p, sizeof(st->m)), p += sizeof(st->m);
 	memcpy(st->ram, p, st->ramSize), p += st->ramSize;
-	stCpuStateLoad(p);
+	stCpuStateLoad(p), p += stCpuStateSize();
+	if (st->hard.data) {
+		hardLoad(&st->hard, p);
+	}
+	stHardLoaded(st);
 	struct StState* const m = &st->m;
 	struct Wd179xDrives const d = drives(st);
 	m->config &= 15, m->sync &= 3, m->shift &= 3;

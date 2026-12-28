@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "computer.h"
 #include "files.h"
+#include "harddisk.h"
 #include "options.h"
 #include "st/st.h"
 
@@ -14,6 +15,7 @@
 
 static struct St st;
 static char game[64];            // the file's name, when its program is to be started
+static bool driverless;          // the hard disk has no driver for TOS
 
 static void look(retro_environment_t environ, struct ArqDisk* disk, const char* path) {
 	const char* const slash = strrchr(path, '/');
@@ -64,9 +66,18 @@ static const struct OskPage page = { "KEYBOARD", keys, sizeof(keys) / sizeof(*ke
 
 enum { TOS_BEST = 1000 };
 
+// EmuTOS, the free one, which has a hard disk's driver in it; TOS takes the disk's own, and finds nothing on one without
+static bool isEmuTos(const uint8_t* d) { return !memcmp(d + 0x2C, "ETOS", 4); }
+
 // How well a file does as the TOS asked for (0 for any), and in which country's: 0 when it isn't one this machine can have
 static int suits(const uint8_t* d, size_t size, int wanted, bool ntsc) {
-	if ((size != 192 << 10 && size != 256 << 10) || d[0] != 0x60) {
+	if ((size != 192 << 10 && size != 256 << 10 && size != 512 << 10) || d[0] != 0x60) {
+		return 0;
+	}
+	if (isEmuTos(d)) {
+		return wanted ? 0 : driverless ? TOS_BEST : 1;
+	}
+	if (size == 512 << 10) {
 		return 0;
 	}
 	int const version = d[2] << 8 | d[3], country = d[0x1D] >> 1;
@@ -90,10 +101,10 @@ static void lookIn(const char* folder, int wanted, bool ntsc, int* best, char* b
 		char path[4096];
 		struct stat about;
 		int const n = snprintf(path, sizeof(path), "%s/%s", folder, e->d_name);
-		if (n >= (int) sizeof(path) || stat(path, &about) || !S_ISREG(about.st_mode) || (about.st_size != 192 << 10 && about.st_size != 256 << 10)) {
+		if (n >= (int) sizeof(path) || stat(path, &about) || !S_ISREG(about.st_mode) || (about.st_size != 192 << 10 && about.st_size != 256 << 10 && about.st_size != 512 << 10)) {
 			continue;
 		}
-		uint8_t head[32];
+		uint8_t head[64];
 		FILE* const f = fopen(path, "rb");
 		bool const read = f && fread(head, 1, sizeof(head), f) == sizeof(head);
 		if (f) {
@@ -174,7 +185,30 @@ static bool start(retro_environment_t environ, retro_log_printf_t log, int64_t t
 
 static void stop(void) {
 	game[0] = 0;
+	driverless = false;
+	hardClose(&st.hard);
 }
+// Atari's table of partitions, or a PC's, in the first sector
+static bool itsHard(const uint8_t* data, size_t size) {
+	bool its = size >= 512 && data[510] == 0x55 && data[511] == 0xAA;
+	unsigned sum = 0;
+	for (unsigned i = 0; size >= 512 && i < 512; i += 2) {
+		sum += (unsigned) (data[i] << 8 | data[i + 1]);
+	}
+	for (unsigned i = 0; size >= 512 && i < 4; i++) {
+		const uint8_t* const p = data + 0x1C6 + i * 12;
+		its |= p[0] & 1 && (!memcmp(p + 1, "GEM", 3) || !memcmp(p + 1, "BGM", 3) || !memcmp(p + 1, "XGM", 3));
+	}
+	// (TOS starts a first sector that adds up to this)
+	driverless = its && (sum & 0xFFFF) != 0x1234;
+	return its;
+}
+
+static bool hard(retro_environment_t environ, retro_log_printf_t log, const struct retro_game_info* game) {
+	static uint8_t const mark[8] = { 'a', 'r', 'q', 'S', 'T', 0, 'h', 1 };
+	return hardOpen(environ, log, game, &st.hard, mark, itsHard, "this isn't an Atari ST's hard disk");
+}
+
 static void reset(void) { stReset(&st); }
 static void insert(unsigned drive, struct ArqDisk* disk) {
 	if (drive < 2) {
@@ -233,9 +267,12 @@ static void run(const struct Held* held) {
 	in->mouseX = held->mouseX, in->mouseY = held->mouseY;
 	in->left = held->left, in->right = held->right;
 	stRunFrame(&st);
+	if (st.hard.data) {
+		hardFrame(&st.hard);
+	}
 }
 
-static bool turning(void) { return st.m.fdc.busy; }
+static bool turning(void) { return st.m.fdc.busy || st.m.hard.state; }
 static const uint32_t* picture(unsigned* width, unsigned* height, unsigned* stride) {
 	*width = (unsigned) st.width, *height = (unsigned) st.height, *stride = ST_WIDTH;
 	return st.picture;
@@ -268,5 +305,5 @@ static void* ram(size_t* size) {
 
 static unsigned timing(void) { return sixty() ? 60 : 50; }
 
-const struct Computer atari = { "an Atari ST", &disks, &page, { "Fire", "Fire" }, look, start, NULL, stop, reset, insert, blank, drives, run, turning, picture, sound,
+const struct Computer atari = { "an Atari ST", &disks, &page, { "Fire", "Fire" }, look, start, itsHard, hard, stop, reset, insert, blank, drives, run, turning, picture, sound,
 	info, timing, sixty, stateSize, save, load, ram, NULL };

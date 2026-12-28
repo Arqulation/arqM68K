@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "computer.h"
 #include "files.h"
+#include "harddisk.h"
 #include "options.h"
 #include "x68k/x68k.h"
 
@@ -86,119 +87,17 @@ static bool start(retro_environment_t environ, retro_log_printf_t log, int64_t t
 	return true;
 }
 
-// --- A hard disk, and what's written on it, which is kept in the save folder: the disk's mark, how many sectors, their numbers and then what they hold
-
-enum { HARD_HEAD = 16 };
-static uint8_t const hardMark[8] = { 'a', 'r', 'q', 'X', '6', '8', 'h', 1 };
-static char hardPath[4096];
-static uint32_t hardSeen, hardSaved;
-static int hardQuiet;
-
-static uint32_t get32(const uint8_t* p) { return (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16 | (uint32_t) p[2] << 8 | p[3]; }
-static void put32(uint8_t* p, uint32_t v) { p[0] = (uint8_t) (v >> 24), p[1] = (uint8_t) (v >> 16), p[2] = (uint8_t) (v >> 8), p[3] = (uint8_t) v; }
-
-static bool past(uint32_t n) { return x68.hard.over[n >> 3] >> (n & 7) & 1; }
-
-static void hardKeep(retro_log_printf_t log) {
-	const struct X68Hard* const h = &x68.hard;
-	hardSaved = h->writes;
-	size_t count = h->kept.count;
-	for (uint32_t n = 0; n < h->sectors; n++) {
-		count += past(n);
-	}
-	size_t const size = HARD_HEAD + count * (4 + X68_HARD_SECTOR);
-	uint8_t* const out = hardPath[0] ? malloc(size) : NULL;
-	if (!out) {
-		return;
-	}
-	memcpy(out, hardMark, 8);
-	put32(out + 8, (uint32_t) h->kept.disk);
-	put32(out + 12, (uint32_t) count);
-	uint8_t* p = out + HARD_HEAD;
-	for (uint32_t i = 0; i < h->kept.count + h->sectors; i++) {
-		uint32_t const n = i < h->kept.count ? h->kept.at[i] : i - h->kept.count;
-		if (i < h->kept.count || past(n)) {
-			put32(p, n);
-			memcpy(p + 4, i < h->kept.count ? h->kept.data[i] : h->data + (size_t) n * X68_HARD_SECTOR, X68_HARD_SECTOR);
-			p += 4 + X68_HARD_SECTOR;
-		}
-	}
-	keptWrite(log, hardPath, out, size);
-	free(out);
-}
-
-static retro_log_printf_t hardLog;
-
-// Once a second has gone by without a write
-static void hardFrame(void) {
-	if (x68.hard.writes != hardSeen) {
-		hardSeen = x68.hard.writes;
-		hardQuiet = 0;
-	} else if (x68.hard.writes != hardSaved && ++hardQuiet == 55) {
-		hardKeep(hardLog);
-	}
-}
-
-static void hardClose(void) {
-	if (x68.hard.data && x68.hard.writes != hardSaved) {
-		hardKeep(hardLog);
-	}
-	free(x68.hard.data);
-	free(x68.hard.over);
-	memset(&x68.hard, 0, sizeof(x68.hard));
-}
+// (Its table of partitions; the controller's commands reach no further than 21 bits' worth of sectors)
+static bool itsHard(const uint8_t* data, size_t size) { return size >= 0x800 && size <= (size_t) HARD_BLOCK << 21 && !memcmp(data + 0x400, "X68K", 4); }
 
 static bool hard(retro_environment_t environ, retro_log_printf_t log, const struct retro_game_info* game) {
-	struct X68Hard* const h = &x68.hard;
-	size_t size = game->size;
-	hardLog = log;
-	if (game->data) {
-		h->data = malloc(size ? size : 1);
-		if (h->data) {
-			memcpy(h->data, game->data, size);
-		}
-	} else {
-		h->data = arqReadFile(game->path, &size);
-	}
-	h->sectors = h->data ? (uint32_t) (size / X68_HARD_SECTOR) : 0;
-	h->over = calloc(1, h->sectors / 8 + 1);
-	// (Its table of partitions; the controller's commands reach no further than 21 bits' worth of sectors)
-	if (!h->over || size < 0x800 || h->sectors > 1u << 21 || memcmp(h->data + 0x400, "X68K", 4)) {
-		hardClose();
-		arqLoadError(environ, log, "arqM68K", "this isn't an X68000's SASI hard disk, the only .hdf it can read");
-		return false;
-	}
-	uint32_t sum = 0x811C9DC5;
-	for (size_t i = 0; i < size; i++) {
-		sum = (sum ^ h->data[i]) * 0x01000193;
-	}
-	h->kept.disk = sum;
-	size_t had = 0;
-	uint8_t* const old = keptPath(environ, game->path, "hdsaves", hardPath, sizeof(hardPath)) ? arqReadFile(hardPath, &had) : NULL;
-	if (old && (had < HARD_HEAD || memcmp(old, hardMark, 8) || get32(old + 8) != sum)) {
-		// (Another disk's, of the same name: it stays as it is)
-		if (log) {
-			log(RETRO_LOG_ERROR, "arqM68K: %s is another disk's, so nothing's kept of this one\n", hardPath);
-		}
-		hardPath[0] = 0;
-	} else if (old) {
-		uint32_t const count = get32(old + 12);
-		const uint8_t* p = old + HARD_HEAD;
-		for (uint32_t i = 0; i < count && (size_t) (old + had - p) >= 4 + X68_HARD_SECTOR; i++, p += 4 + X68_HARD_SECTOR) {
-			if (get32(p) < h->sectors) {
-				x68HardStore(&x68, get32(p), p + 4);
-			}
-		}
-	}
-	free(old);
-	hardSeen = hardSaved = h->writes;
-	hardQuiet = 0;
-	return true;
+	static uint8_t const mark[8] = { 'a', 'r', 'q', 'X', '6', '8', 'h', 1 };
+	return hardOpen(environ, log, game, &x68.hard, mark, itsHard, "this isn't an Atari ST's hard disk or an X68000's SASI one, the only .hdf files it can read");
 }
 
 static void stop(void) {
 	x68VideoEnd();
-	hardClose();
+	hardClose(&x68.hard);
 }
 static void reset(void) { x68Reset(&x68); }
 static void insert(unsigned drive, struct ArqDisk* disk) {
@@ -250,7 +149,7 @@ static void run(const struct Held* held) {
 	in->left = held->left, in->right = held->right;
 	x68RunFrame(&x68);
 	if (x68.hard.data) {
-		hardFrame();
+		hardFrame(&x68.hard);
 	}
 }
 
@@ -288,5 +187,5 @@ static void* kept(size_t* size) {
 	return x68.sram;
 }
 
-const struct Computer sharp = { "an X68000", &disks, &page, { "Button A", "Button B" }, NULL, start, hard, stop, reset, insert, blank, drives, run, turning, picture, sound,
+const struct Computer sharp = { "an X68000", &disks, &page, { "Button A", "Button B" }, NULL, start, itsHard, hard, stop, reset, insert, blank, drives, run, turning, picture, sound,
 	info, timing, sixty, stateSize, save, load, ram, kept };

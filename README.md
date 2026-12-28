@@ -3,8 +3,8 @@
 An emulator of the Commodore Amiga, the Atari ST and the Sharp X68000, for ARM and x86 handhelds and desktops: a libretro core
 and a standalone app. One core for all of them, with the machine as a setting. The Amiga 500, 500+, 600, 1200, 3000 and
 4000/030 run games from floppy disks (.adf, .ipf), the 600, 1200, 3000 and 4000 hard-disk games (.lha), and the CDTV
-and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST runs games from floppy disks (.ipf, .st, .msa),
-and so does the X68000, which is new here (.dim, .xdf, .hdm, .2hd, .d88), or from a SASI hard disk (.hdf).
+and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST runs games from floppy disks (.ipf, .st, .msa)
+or a hard disk (.hdf), and so does the X68000, which is new here (.dim, .xdf, .hdm, .2hd, .d88, and .hdf for a SASI hard disk).
 
 ## System ROMs
 
@@ -28,7 +28,11 @@ desktop, where the game's program has to be double-clicked. With TOS 1.04 in the
 (an option turns it off). The core options also have the memory, the TOS version and the monitor.
 
 The model is an option too: the ST, the Mega ST with its blitter and clock, or the STE with its 4,096 colours, scrolling, blitter and
-sampled sound. Still missing are the STE's extra controller ports and its tone controls, and hard disks.
+sampled sound. Still missing are the STE's extra controller ports and its tone controls.
+
+An .hdf with Atari's table of partitions, or a PC's, is a hard disk the ST starts from; an .m3u can list it with floppies. A disk
+with its own driver starts with TOS. For one without, put EmuTOS in the system folder (`etos512k.img`): it's used by itself then,
+and also when there's no TOS at all. The image isn't changed: what's written on it goes into a file .hdsaves in the save folder.
 
 ## The Sharp X68000
 
@@ -41,8 +45,7 @@ An .hdf is a hard disk the machine starts from, by itself; an .m3u can list it w
 floppies, and then the machine starts from the first of those. The image isn't changed: what's written on it goes into a
 file .hdsaves in the save folder.
 
-A is the first button and B the second. MIDI and the later models with a SCSI disk (.hds) aren't there yet, and pictures that change
-in the middle of a line aren't exact.
+A is the first button and B the second. MIDI and the later models with a SCSI disk (.hds) aren't there yet.
 
 ## Hard-disk games
 

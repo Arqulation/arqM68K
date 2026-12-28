@@ -9,6 +9,7 @@
 // 7 January 1986, the Intelligent Keyboard Protocol of 26 February 1985 and the chips' data sheets. The Mega ST has a blitter and a
 // clock besides; the STE the blitter, 4,096 colours, scrolling and sampled sound (Atari's STE Developer Addendum of 1989).
 
+#include "../hard.h"
 #include "ay8910.h"
 #include "mc68901.h"
 #include "rp5c01.h"
@@ -18,7 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { ST_RAM_MOST = 4 << 20, ST_ROM_MOST = 256 << 10, ST_WIDTH = 832, ST_HEIGHT = 400, ST_SOUND_HZ = 48000, ST_SOUND_MOST = 2048 };
+enum { ST_RAM_MOST = 4 << 20, ST_ROM_MOST = 512 << 10, ST_WIDTH = 832, ST_HEIGHT = 400, ST_SOUND_HZ = 48000, ST_SOUND_MOST = 2048 };
 
 struct StInput {
 	uint8_t keys[16];            // a bit for each key held, by its scan code
@@ -86,6 +87,16 @@ struct StSamples {
 	uint8_t master, left, right, mix, bass, treble;
 };
 
+struct StHard {
+	uint8_t state, asks, status, error;
+	uint8_t command[12], count, needs;
+	uint8_t out;                 // to the disk
+	uint16_t at, length;         // in the buffer
+	uint32_t sector, left;       // and the sectors still to go, with this one
+	uint64_t readyAt;
+	uint8_t buffer[512];
+};
+
 enum StModel { ST_ST, ST_MEGA, ST_STE };
 
 struct St {
@@ -96,6 +107,7 @@ struct St {
 	bool mono;                   // the monochrome monitor: set before power
 	struct ArqDisk* disks[2];
 	bool protect[2];
+	struct Hard hard;            // on the DMA port: set before power
 	int64_t startTime;           // the keyboard's clock at power, seconds since 2000 began
 	struct StInput input;
 	struct StStart start;
@@ -129,6 +141,7 @@ struct St {
 		uint32_t dmaAt;
 		uint8_t dmaFifo[16];
 		uint64_t diskAt, diskLeft;
+		struct StHard hard;
 		struct Wd179x fdc;
 		struct Mfp mfp;
 		uint64_t mfpAt;          // in its own clocks
@@ -192,6 +205,12 @@ uint8_t stBlitGet(const struct St* st, unsigned reg);
 void stBlitPut(struct St* st, unsigned reg, uint8_t v);
 bool stBlitBusy(const struct St* st);
 void stBlitRun(struct St* st);
+bool stDmaByte(struct St* st, uint8_t* v, bool out);   // a disk's byte through the DMA chip: false when its count's run out
+void stHardRun(struct St* st);
+void stHardReset(struct St* st);
+void stHardLoaded(struct St* st);
+uint8_t stHardRead(struct St* st);           // its status
+void stHardWrite(struct St* st, bool more, uint8_t v);   // a command's first byte, or one more
 void stBlitChanged(struct St* st);
 void stEvents(struct St* st);                // brings everything to the clock, and sets m.next
 uint32_t stRamAt(const struct St* st, uint32_t address);   // its place in ram, or UINT32_MAX with none there
