@@ -85,6 +85,7 @@ struct StSamples {
 	uint16_t data, mask;         // the volume chip's wires
 	uint64_t sentAt;
 	uint8_t master, left, right, mix, bass, treble;
+	int64_t tone[2][2][2];       // a side's bass and treble: what went in and came out last, in 4096ths
 };
 
 struct StHard {

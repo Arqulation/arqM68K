@@ -28,7 +28,7 @@ desktop, where the game's program has to be double-clicked. With TOS 1.04 in the
 (an option turns it off). The core options also have the memory, the TOS version and the monitor.
 
 The model is an option too: the ST, the Mega ST with its blitter and clock, or the STE with its 4,096 colours, scrolling, blitter and
-sampled sound. Still missing are the STE's extra controller ports and its tone controls.
+sampled sound with its volumes and tone controls. The STE's extra controller ports are there with nothing plugged in.
 
 An .hdf with Atari's table of partitions, or a PC's, is a hard disk the ST starts from; an .m3u can list it with floppies. A disk
 with its own driver starts with TOS. For one without, put EmuTOS in the system folder (`etos512k.img`): it's used by itself then,

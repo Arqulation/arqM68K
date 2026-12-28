@@ -496,6 +496,32 @@ static int32_t quieter(int steps) {
 
 static int16_t clipped(int64_t v) { return (int16_t) (v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
 
+// The tone controls, 2 dB a step and flat at 6: the bass reaches its most by 50 Hz, the treble by 15 kHz. Atari's papers say no more, so
+// how they get there (one pole, half way at 300 Hz and at 3 kHz) is a guess. y = b0 x + b1 x' - a1 y', in 16777216ths, at 48 kHz
+static int32_t const tones[2][13][3] = {
+	{ { 16303534, -15985742, -15512060 }, { 16390128, -16032090, -15645002 }, { 16472417, -16069212, -15764413 }, { 16551345, -16097453, -15871582 },
+		{ 16627842, -16117067, -15967692 }, { 16702826, -16128220, -16053829 }, { 16777216, -16130982, -16130982 }, { 16851937, -16125329, -16200051 },
+		{ 16927932, -16111136, -16261853 }, { 17006169, -16088176, -16317129 }, { 17087655, -16056112, -16366551 }, { 17173446, -16014493, -16410723 },
+		{ 17264660, -15962746, -16450190 } },
+	{ { 5353139, -2311270, -13735347 }, { 6459524, -3083831, -13401523 }, { 7805169, -4063510, -13035557 }, { 9441531, -5299677, -12635361 },
+		{ 11430498, -6852217, -12198935 }, { 13846225, -8793431, -11724422 }, { 16777216, -11210177, -11210177 }, { 20328644, -14206266, -10654838 },
+		{ 24624909, -17905095, -10057403 }, { 29812428, -22452521, -9417309 }, { 36062638, -28019940, -8734518 }, { 43575189, -34807558, -8009585 },
+		{ 52581293, -43047805, -7243727 } },
+};
+
+static int32_t toned(struct StSamples* s, int side, int32_t v) {
+	uint8_t const at[2] = { s->bass, s->treble };
+	int64_t x = v * INT64_C(4096);
+	for (int i = 0; i < 2; i++) {
+		int64_t* const was = s->tone[side][i];
+		const int32_t* const c = tones[i][at[i]];
+		int64_t const y = at[i] == 6 ? x : (c[0] * x + c[1] * was[0] - c[2] * was[1]) >> 24;
+		was[0] = x, was[1] = y;
+		x = y;
+	}
+	return (int32_t) (x >> 12);
+}
+
 enum { SAMPLE_LEVEL = 80 };     // a sample's steps: at its loudest nearly half of the range
 
 void stSoundRun(struct St* st) {
@@ -526,13 +552,13 @@ void stSoundRun(struct St* st) {
 				int16_t* const out = st->samples + st->soundFrames++ * 2;
 				out[0] = out[1] = s;
 				if (ste) {
-					const struct StSamples* const c = &m->samples;
+					struct StSamples* const c = &m->samples;
 					if (!gain[0] && !gain[1]) {
 						gain[0] = quieter(40 - c->master + 20 - c->left), gain[1] = quieter(40 - c->master + 20 - c->right);
 					}
 					int32_t const psg = c->mix == 1 ? s : c->mix ? 0 : s / 4;
-					out[0] = clipped((psg + (int64_t) m->sampleSum[0] * SAMPLE_LEVEL / steps) * gain[0] >> 16);
-					out[1] = clipped((psg + (int64_t) m->sampleSum[1] * SAMPLE_LEVEL / steps) * gain[1] >> 16);
+					out[0] = clipped(toned(c, 0, psg + m->sampleSum[0] * SAMPLE_LEVEL / steps) * gain[0] >> 16);
+					out[1] = clipped(toned(c, 1, psg + m->sampleSum[1] * SAMPLE_LEVEL / steps) * gain[1] >> 16);
 				}
 			}
 			m->sampleSum[0] = m->sampleSum[1] = 0;
@@ -893,7 +919,7 @@ void stReset(struct St* st) {
 
 // --- Save states: a mark, the machine, its memory and the processor
 
-static char const mark[8] = "arqST\0\5";
+static char const mark[8] = "arqST\0\6";
 
 size_t stStateSize(const struct St* st) { return sizeof(mark) + sizeof(uint32_t) + sizeof(st->m) + st->ramSize + stCpuStateSize() + (st->hard.data ? sizeof(st->hard.kept) : 0); }
 
@@ -950,6 +976,11 @@ bool stLoadState(struct St* st, const void* in, size_t size) {
 	m->keyboard.secondAt = m->keyboard.secondAt + ST_HZ < now ? now : m->keyboard.secondAt;
 	m->keyboard.got %= 7;
 	m->samples.count = m->samples.count > 8 ? 0 : m->samples.count & (m->samples.mode & 0x80 ? 15 : 14);
+	m->samples.bass = m->samples.bass > 12 ? 6 : m->samples.bass, m->samples.treble = m->samples.treble > 12 ? 6 : m->samples.treble;
+	for (int i = 0; i < 8; i++) {
+		int64_t* const t = &m->samples.tone[i >> 2][i >> 1 & 1][i & 1];
+		*t = *t > INT64_C(1) << 34 || *t < -(INT64_C(1) << 34) ? 0 : *t;
+	}
 	m->samples.at &= 0x3FFFFE, m->samples.stop &= 0x3FFFFE, m->samples.active &= 1;
 	m->scroll &= 15, m->scrolls &= 1;
 	m->calendarAt = now - m->calendarAt > 1ull << 40 ? now : m->calendarAt;
