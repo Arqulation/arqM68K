@@ -722,9 +722,15 @@ static struct ArqDisk* openPrinted(const uint8_t* data, size_t size, const char*
 // What the loaded floppy game needs, for the options that are left at Auto
 static struct Machine needs;
 
+// (A frontend without core options gives no value)
+static bool automatic(const char* key) {
+	struct retro_variable v = { key, NULL };
+	return !environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) || !v.value || !strcmp(v.value, "auto");
+}
+
 static void lookUp(const struct retro_game_info* game) {
 	static const struct DisksKind printed = { openPrinted, arqDiskClose, arqDiskChanged, arqDiskChangesSize, arqDiskChangesMost, arqDiskChangesSave, arqDiskChangesLoad };
-	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putLooked, .kind = &printed };
+	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putLooked, .kind = &printed, .starts = diskStarts };
 	printCount = 0;
 	looked = NULL;
 	if (disksOpen(environ_cb, logger, game, &how)) {
@@ -736,7 +742,7 @@ static void lookUp(const struct retro_game_info* game) {
 	enum AmiModel const model = (enum AmiModel) needs.model;
 	if (model != AMI_A500 && !findRom(amiModels[model].roms, useRom)) {
 		logger(RETRO_LOG_WARN, "arqM68K: this game needs the %s, whose %s isn't in the system folder\n", amiModels[model].name, romNames[model]);
-		needs.model = AMI_A500;
+		needs = (struct Machine) { .model = AMI_A500 };
 	}
 }
 
@@ -746,11 +752,15 @@ static void chooseModel(const struct retro_game_info* game) {
 	if (floppy) {
 		lookUp(game);
 	}
-	ami.model = optionIs(environ_cb, "arq_m68k_model", "auto") ? (enum AmiModel) needs.model : AMI_A500;
+	ami.model = automatic("arq_m68k_model") ? (enum AmiModel) needs.model : AMI_A500;
 	for (int i = 0; i < AMI_MODELS; i++) {
 		if (amiModels[i].ready && optionIs(environ_cb, "arq_m68k_model", amiModels[i].key)) {
 			ami.model = (enum AmiModel) i;
 		}
+	}
+	if (needs.crc) {
+		logger(RETRO_LOG_INFO, "arqM68K: a game known to need the %s%s%s\n", amiModels[needs.model].name,
+			needs.unexpanded ? " without its memory expansion" : "", needs.ntsc ? " at 60 Hz" : "");
 	}
 }
 
@@ -902,11 +912,11 @@ static uint32_t hardSeen, hardSaved;
 static int hardQuiet;
 
 static bool unexpanded(void) {
-	return optionIs(environ_cb, "arq_m68k_expansion", "disabled") || (needs.unexpanded && optionIs(environ_cb, "arq_m68k_expansion", "auto"));
+	return optionIs(environ_cb, "arq_m68k_expansion", "disabled") || (needs.unexpanded && automatic("arq_m68k_expansion"));
 }
 
 static bool ntsc(void) {
-	return whd.region == WHD_NTSC || (whd.region == WHD_ANY && (optionIs(environ_cb, "arq_m68k_region", "ntsc") || (needs.ntsc && optionIs(environ_cb, "arq_m68k_region", "auto"))));
+	return whd.region == WHD_NTSC || (whd.region == WHD_ANY && (optionIs(environ_cb, "arq_m68k_region", "ntsc") || (needs.ntsc && automatic("arq_m68k_region"))));
 }
 
 static uint8_t* systemFile(void* with, const char* name, size_t* size) { (void) with; return arqSystemFile(environ_cb, name, size); }
@@ -1027,7 +1037,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	if (game && !cd && !hard) {
 		struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putDisk,
 			.blank = blankDisk(), .blankSize = BLANK_SIZE,
-			.more = (unsigned) ami.drives - 1, .insertMore = putMore };
+			.more = (unsigned) ami.drives - 1, .insertMore = putMore, .starts = diskStarts };
 		// (An .ipf that doesn't name its machine might be the Amiga's)
 		bool const read = disksOpen(environ_cb, logger, game, &how) && ami.disks[0];
 		enum ArqDiskKind const kind = read ? arqDiskKind(ami.disks[0]) : ARQ_DISK_SECTORS;

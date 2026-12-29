@@ -7,7 +7,8 @@ and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST runs games from 
 or a hard disk (.hdf), and so does the X68000, which is new here (.dim, .xdf, .hdm, .2hd, .d88, and .hdf for a SASI hard disk).
 
 The machine is chosen by itself: the Amiga 500 for most floppy games, or the 1200, the 600, a 60 Hz one or one without the memory
-expansion for those that are known to need it, by their first disk's checksum. The core options change it.
+expansion for those that are known to need it, by their disks' checksums. The core options change it. An archive with several
+disks starts from the one that Kickstart can start.
 
 ## System ROMs
 
