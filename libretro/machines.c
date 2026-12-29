@@ -6,16 +6,16 @@
 #include <stddef.h>
 
 // In order, each found by running the game on the 500 and on the others
-static const struct { uint32_t crc; uint8_t model; } known[] = {
-	{ 0, AMI_A500 },
+static const struct Machine known[] = {
+	{ 0, AMI_A500, 0, 0 },
 };
 
-enum AmiModel machineFor(uint32_t crc) {
+struct Machine machineFor(uint32_t crc) {
 	size_t from = 0, to = sizeof(known) / sizeof(*known);
 	while (from < to) {
 		size_t const at = (from + to) / 2;
 		if (known[at].crc == crc) {
-			return (enum AmiModel) known[at].model;
+			return known[at];
 		}
 		if (known[at].crc < crc) {
 			from = at + 1;
@@ -23,5 +23,5 @@ enum AmiModel machineFor(uint32_t crc) {
 			to = at;
 		}
 	}
-	return AMI_A500;
+	return (struct Machine) { .model = AMI_A500 };
 }

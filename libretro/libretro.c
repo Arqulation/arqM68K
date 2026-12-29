@@ -73,8 +73,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Disks that are an Atari ST's or an X68000's have that, whatever's chosen. Applies when a game is loaded.",
 		NULL, "system", { { "auto", "Auto" }, { "a500", "Amiga 500" }, { "a500plus", "Amiga 500+" }, { "a600", "Amiga 600" }, { "a1200", "Amiga 1200" }, { "cdtv", "Amiga CDTV" }, { "cd32", "Amiga CD32" }, { "a3000", "Amiga 3000" }, { "a4000", "Amiga 4000/030" }, { "st", "Atari ST" }, { "x68000", "Sharp X68000" }, { NULL, NULL } }, "auto" },
 	{ "arq_m68k_region", "Region", NULL,
-		"PAL: 50 frames a second, as most of these machines and their games are. NTSC: 60. A hard-disk game that asks for one gets it. Applies on Restart.",
-		NULL, "system", { { "pal", "PAL (50 Hz)" }, { "ntsc", "NTSC (60 Hz)" }, { NULL, NULL } }, "pal" },
+		"PAL: 50 frames a second, as most of these machines and their games are. NTSC: 60. Auto: PAL, or NTSC for the floppy games known to need it. A hard-disk game that asks for one gets it. Applies on Restart.",
+		NULL, "system", { { "auto", "Auto" }, { "pal", "PAL (50 Hz)" }, { "ntsc", "NTSC (60 Hz)" }, { NULL, NULL } }, "auto" },
 	{ "arq_m68k_drives", "Floppy Drives", NULL,
 		"More drives hold the game's next disks, for games that look for them there. Each takes some memory, and a few "
 		"games won't start with more than one. Applies on Restart.",
@@ -84,9 +84,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"don't, and a few won't start with it. Auto: 8 MB for hard-disk games, and on those two 16 for those and 4 for the rest. Applies when a game is loaded.",
 		NULL, "system", { { "auto", "Auto" }, { "0", "None" }, { "1", "1 MB" }, { "2", "2 MB" }, { "4", "4 MB" }, { "8", "8 MB" }, { "16", "16 MB (3000 and 4000 only)" }, { NULL, NULL } }, "auto" },
 	{ "arq_m68k_expansion", "Memory Expansion", NULL,
-		"The 512 KB most A500s had added, which later games need. Some early games only start without it. The other "
-		"machines go without. Applies on Restart.",
-		NULL, "system", SWITCH_VALUES, "enabled" },
+		"The 512 KB most A500s had added, which later games need. Some early games only start without it: Auto leaves it out for "
+		"those that are known. The other machines go without. Applies on Restart.",
+		NULL, "system", { { "auto", "Auto" }, { "enabled", "Enabled" }, { "disabled", "Disabled" }, { NULL, NULL } }, "auto" },
 	{ "arq_m68k_st_model", "ST: Model", NULL,
 		"The ST, which nearly all games were made for; the Mega ST, which has a blitter as well; or the STE, with more colours, scrolling "
 		"and sampled sound for the few games that use them. The STE needs TOS 1.06, 1.62 or 2.06. Applies when a game is loaded.",
@@ -719,28 +719,34 @@ static struct ArqDisk* openPrinted(const uint8_t* data, size_t size, const char*
 	}
 	return disk;
 }
-static enum AmiModel modelFor(const struct retro_game_info* game) {
+// What the loaded floppy game needs, for the options that are left at Auto
+static struct Machine needs;
+
+static void lookUp(const struct retro_game_info* game) {
 	static const struct DisksKind printed = { openPrinted, arqDiskClose, arqDiskChanged, arqDiskChangesSize, arqDiskChangesMost, arqDiskChangesSave, arqDiskChangesLoad };
-	enum AmiModel model = AMI_A500;
 	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putLooked, .kind = &printed };
 	printCount = 0;
 	looked = NULL;
 	if (disksOpen(environ_cb, logger, game, &how)) {
 		for (unsigned i = 0; i < printCount; i++) {
-			model = prints[i].disk == looked ? machineFor(prints[i].crc) : model;
+			needs = prints[i].disk == looked ? machineFor(prints[i].crc) : needs;
 		}
 	}
 	disksForget();
+	enum AmiModel const model = (enum AmiModel) needs.model;
 	if (model != AMI_A500 && !findRom(amiModels[model].roms, useRom)) {
 		logger(RETRO_LOG_WARN, "arqM68K: this game needs the %s, whose %s isn't in the system folder\n", amiModels[model].name, romNames[model]);
-		return AMI_A500;
+		needs.model = AMI_A500;
 	}
-	return model;
 }
 
 static void chooseModel(const struct retro_game_info* game) {
 	bool const floppy = game && game->path && !arqHasExtension(game->path, "lha") && !cdsIs(game->path);
-	ami.model = floppy && optionIs(environ_cb, "arq_m68k_model", "auto") ? modelFor(game) : AMI_A500;
+	needs = (struct Machine) { .model = AMI_A500 };
+	if (floppy) {
+		lookUp(game);
+	}
+	ami.model = optionIs(environ_cb, "arq_m68k_model", "auto") ? (enum AmiModel) needs.model : AMI_A500;
 	for (int i = 0; i < AMI_MODELS; i++) {
 		if (amiModels[i].ready && optionIs(environ_cb, "arq_m68k_model", amiModels[i].key)) {
 			ami.model = (enum AmiModel) i;
@@ -895,8 +901,12 @@ static size_t hardKeptSize;
 static uint32_t hardSeen, hardSaved;
 static int hardQuiet;
 
+static bool unexpanded(void) {
+	return optionIs(environ_cb, "arq_m68k_expansion", "disabled") || (needs.unexpanded && optionIs(environ_cb, "arq_m68k_expansion", "auto"));
+}
+
 static bool ntsc(void) {
-	return whd.region == WHD_NTSC || (whd.region == WHD_ANY && optionIs(environ_cb, "arq_m68k_region", "ntsc"));
+	return whd.region == WHD_NTSC || (whd.region == WHD_ANY && (optionIs(environ_cb, "arq_m68k_region", "ntsc") || (needs.ntsc && optionIs(environ_cb, "arq_m68k_region", "auto"))));
 }
 
 static uint8_t* systemFile(void* with, const char* name, size_t* size) { (void) with; return arqSystemFile(environ_cb, name, size); }
@@ -1001,7 +1011,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		ami.fastSize = BOARD_MOST;   // (the most a board can have)
 	}
 	ami.drives = drives();
-	ami.unexpanded = optionIs(environ_cb, "arq_m68k_expansion", "disabled");
+	ami.unexpanded = unexpanded();
 	if (!findRom(amiModels[ami.model].roms, useRom)) {
 		arqLoadError(environ_cb, logger, "arqM68K", "the %s's %s isn't in the system folder", amiModels[ami.model].name, romNames[ami.model]);
 		hardClose();
@@ -1065,7 +1075,7 @@ void retro_reset(void) {
 	}
 	ami.ntsc = ntsc();
 	ami.drives = drives();
-	ami.unexpanded = optionIs(environ_cb, "arq_m68k_expansion", "disabled");
+	ami.unexpanded = unexpanded();
 	disksDrives((unsigned) ami.drives - 1);
 	amiReset(&ami);
 	tellSpeed();
