@@ -6,7 +6,7 @@
 #ifndef ARQM68K_MACHINES_H
 #define ARQM68K_MACHINES_H
 
-#include "ami.h"
+#include "ami/ami.h"
 
 struct Machine {
 	uint32_t crc;      // the CRC-32 of its first disk's image

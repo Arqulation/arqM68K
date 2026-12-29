@@ -6,6 +6,9 @@ and a standalone app. One core for all of them, with the machine as a setting. T
 and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST runs games from floppy disks (.ipf, .st, .msa)
 or a hard disk (.hdf), and so does the X68000, which is new here (.dim, .xdf, .hdm, .2hd, .d88, and .hdf for a SASI hard disk).
 
+The machine is chosen by itself: the Amiga 500 for most floppy games, or the 1200, the 600, a 60 Hz one or one without the memory
+expansion for those that are known to need it, by their first disk's checksum. The core options change it.
+
 ## System ROMs
 
 It needs the machine's Kickstart in the system folder. The file is known by its contents, so its name
