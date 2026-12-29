@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
 #include "computer.h"
+#include "machines.h"
 #include "disks.h"
 #include "files.h"
 #include "keys.h"
@@ -25,6 +26,7 @@
 #include <unistd.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <zlib.h>
 
 static retro_environment_t environ_cb;
 static retro_video_refresh_t video_cb;
@@ -66,10 +68,10 @@ static const struct KeysName keyNames[] = {
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_m68k_model", "Machine", NULL,
-		"The Amiga 500 runs most floppy games. Hard-disk games (.lha) always have the 1200, or the 600, the 3000 or the 4000 if that's chosen, and CDs the CD32 or, if they're made for it, the CDTV. The 500+ and the 600 have more of their memory where the chips reach it, "
+		"Auto: the Amiga 500, which runs most floppy games, or another for those known to need it. Hard-disk games (.lha) always have the 1200, or the 600, the 3000 or the 4000 if that's chosen, and CDs the CD32 or, if they're made for it, the CDTV. The 500+ and the 600 have more of their memory where the chips reach it, "
 		"and a newer Kickstart that some older games don't start with. The 1200 is for games marked AGA or A1200, and the 4000 for what needs more speed or memory than it has. The 3000 is as fast, with the 600's graphics. "
 		"Disks that are an Atari ST's or an X68000's have that, whatever's chosen. Applies when a game is loaded.",
-		NULL, "system", { { "a500", "Amiga 500" }, { "a500plus", "Amiga 500+" }, { "a600", "Amiga 600" }, { "a1200", "Amiga 1200" }, { "cdtv", "Amiga CDTV" }, { "cd32", "Amiga CD32" }, { "a3000", "Amiga 3000" }, { "a4000", "Amiga 4000/030" }, { "st", "Atari ST" }, { "x68000", "Sharp X68000" }, { NULL, NULL } }, "a500" },
+		NULL, "system", { { "auto", "Auto" }, { "a500", "Amiga 500" }, { "a500plus", "Amiga 500+" }, { "a600", "Amiga 600" }, { "a1200", "Amiga 1200" }, { "cdtv", "Amiga CDTV" }, { "cd32", "Amiga CD32" }, { "a3000", "Amiga 3000" }, { "a4000", "Amiga 4000/030" }, { "st", "Atari ST" }, { "x68000", "Sharp X68000" }, { NULL, NULL } }, "auto" },
 	{ "arq_m68k_region", "Region", NULL,
 		"PAL: 50 frames a second, as most of these machines and their games are. NTSC: 60. A hard-disk game that asks for one gets it. Applies on Restart.",
 		NULL, "system", { { "pal", "PAL (50 Hz)" }, { "ntsc", "NTSC (60 Hz)" }, { NULL, NULL } }, "pal" },
@@ -702,8 +704,43 @@ static bool loadOther(const struct retro_game_info* game) {
 	return true;
 }
 
-static void chooseModel(void) {
-	ami.model = AMI_A500;
+typedef bool (*UseRom)(const char* path, uint32_t crc);
+static bool findRom(const uint32_t* first, UseRom use);
+
+// The CRC-32 of each disk looked at, to have the first's: the disk the game starts with
+static struct { const struct ArqDisk* disk; uint32_t crc; } prints[DISKS_MOST + 1];
+static unsigned printCount;
+static struct ArqDisk* openPrinted(const uint8_t* data, size_t size, const char* name) {
+	(void) name;
+	struct ArqDisk* const disk = arqDiskOpen(data, size);
+	if (disk && printCount < sizeof(prints) / sizeof(*prints)) {
+		prints[printCount].disk = disk;
+		prints[printCount++].crc = (uint32_t) crc32(crc32(0, NULL, 0), data, (uInt) size);
+	}
+	return disk;
+}
+static enum AmiModel modelFor(const struct retro_game_info* game) {
+	static const struct DisksKind printed = { openPrinted, arqDiskClose, arqDiskChanged, arqDiskChangesSize, arqDiskChangesMost, arqDiskChangesSave, arqDiskChangesLoad };
+	enum AmiModel model = AMI_A500;
+	struct DisksGame const how = { .extensions = DISK_EXTENSIONS, .cylinders = ARQ_DISK_CYLINDERS, .heads = 2, .insert = putLooked, .kind = &printed };
+	printCount = 0;
+	looked = NULL;
+	if (disksOpen(environ_cb, logger, game, &how)) {
+		for (unsigned i = 0; i < printCount; i++) {
+			model = prints[i].disk == looked ? machineFor(prints[i].crc) : model;
+		}
+	}
+	disksForget();
+	if (model != AMI_A500 && !findRom(amiModels[model].roms, useRom)) {
+		logger(RETRO_LOG_WARN, "arqM68K: this game needs the %s, whose %s isn't in the system folder\n", amiModels[model].name, romNames[model]);
+		return AMI_A500;
+	}
+	return model;
+}
+
+static void chooseModel(const struct retro_game_info* game) {
+	bool const floppy = game && game->path && !arqHasExtension(game->path, "lha") && !cdsIs(game->path);
+	ami.model = floppy && optionIs(environ_cb, "arq_m68k_model", "auto") ? modelFor(game) : AMI_A500;
 	for (int i = 0; i < AMI_MODELS; i++) {
 		if (amiModels[i].ready && optionIs(environ_cb, "arq_m68k_model", amiModels[i].key)) {
 			ami.model = (enum AmiModel) i;
@@ -711,7 +748,6 @@ static void chooseModel(void) {
 	}
 }
 
-typedef bool (*UseRom)(const char* path, uint32_t crc);
 static bool findRom(const uint32_t* first, UseRom use) {
 	// The usual names first, which saves reading the whole folder
 	static const char* const names[] = { "kick34005.A500", "kick33180.A500", "kick13.rom", "kick37175.A500", "kick40063.A600", "kick37350.A600",
@@ -936,7 +972,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	if (other) {
 		return loadOther(game);
 	}
-	chooseModel();
+	chooseModel(game);
 	bool const cd = game && game->path && cdsIs(game->path);
 	bool const hard = game && game->path && arqHasExtension(game->path, "lha");
 	bool const chosen = ami.model == AMI_CDTV || ami.model == AMI_CD32;
