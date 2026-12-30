@@ -91,12 +91,15 @@ every game of its kind starts and answers input.
 - [x] The STE: 4,096 colours, scrolling, wider lines, sampled sound, its volumes and tone controls (between 50 Hz and 15 kHz
   their curve is a guess). Left: something to plug into the extra controller ports
 - [x] One or two hard disks on the DMA port, with floppies beside them
+- [x] What free test programs with real machines' results check: instruction times, the bus errors of the ST, Mega ST and STE, the
+  blitter's source words, and a picture with all four borders open
 
 ## 7. The Sharp X68000
 
 - [x] The X68000 with floppy disks: its video chips and sprites, the 68901, the DMA controller, the YM2151, the disk controller,
   the serial chip with the mouse, the clock, and ADPCM sound
-- [ ] What memory and video memory make the processor wait
+- [x] What memory, video memory and sprites make the processor and the DMA controller wait, against a real 10 MHz machine's copying
+  speeds. Left: DMA at a limited rate is a tenth to a quarter too fast in main memory
 - [x] Colors and layers that change in the middle of a line (when a new scroll counts is still to be measured)
 - [x] A hard disk on the SASI port, with floppies beside it
 - [ ] SCSI disks with the later models' ROMs. The XVI, the Compact and the 68030

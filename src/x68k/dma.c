@@ -171,16 +171,18 @@ static void operand(struct X68* x, int channel) {
 	}
 }
 
+// At a limited rate it has 2^(BT + 4) clocks of every 2^(BT + BR + 5). By a real machine's copying at all sixteen rates it begins
+// nothing with too few of them left, and what it takes too many is less of the next
+enum { LEAST_LEFT = 10 };
+static uint64_t burst(const struct X68* x) { return 16u << (x->m.dmaRate >> 2 & 3); }
+static uint64_t period(const struct X68* x) { return burst(x) << ((x->m.dmaRate & 3) + 1); }
+
 static bool wants(const struct X68* x, const struct X68Dma* c) {
 	if (!(c->csr & ACT) || (c->ccr & HLT)) {
 		return false;
 	}
 	switch (c->ocr & 3) {
-	case 0: {
-		// At a limited rate: 2^(BT + 4) clocks of every 2^(BT + BR + 5)
-		unsigned const burst = (x->m.dmaRate >> 2 & 3) + 4, ratio = (x->m.dmaRate & 3) + 1;
-		return (x->m.clock & ((1ull << (burst + ratio)) - 1)) < 1ull << burst;
-	}
+	case 0: return x->m.clock >= x->m.dmaRests && (x->m.clock & (period(x) - 1)) + LEAST_LEFT <= burst(x);
 	case 1: return true;
 	case 2: return c->asked;
 	default: return c->first || c->asked;
@@ -198,6 +200,20 @@ static int next(const struct X68* x) {
 	return best;
 }
 
+// When a channel at a limited rate next begins: the bus is its own then even in the middle of a long instruction
+uint64_t x68DmaNext(const struct X68* x) {
+	bool limited = false;
+	for (int i = 0; i < 4; i++) {
+		struct X68Dma const* const c = &x->m.dma[i];
+		limited |= (c->csr & ACT) && !(c->ccr & HLT) && !(c->ocr & 3);
+	}
+	if (!limited) {
+		return UINT64_MAX;
+	}
+	uint64_t const at = x->m.clock > x->m.dmaRests ? x->m.clock : x->m.dmaRests, into = at & (period(x) - 1);
+	return into + LEAST_LEFT <= burst(x) ? at : at - into + period(x);
+}
+
 bool x68DmaBusy(const struct X68* x) {
 	return ((x->m.dma[0].csr | x->m.dma[1].csr | x->m.dma[2].csr | x->m.dma[3].csr) & ACT) && next(x) >= 0;
 }
@@ -205,8 +221,15 @@ bool x68DmaBusy(const struct X68* x) {
 void x68DmaRun(struct X68* x) {
 	int const n = next(x);
 	if (n >= 0) {
+		bool const limited = !(x->m.dma[n].ocr & 3);
+		uint64_t const from = x->m.clock & ~(period(x) - 1), share = burst(x);
 		x->m.dmaTurn = (uint8_t) n;
 		operand(x, n);
+		if (limited) {
+			uint64_t const over = x->m.clock > from + share ? x->m.clock - from - share : 0;
+			x->m.dmaRests = over ? from + period(x) + over : x->m.clock + 4;   // (the processor has a cycle between)
+			changed(x);
+		}
 	}
 }
 

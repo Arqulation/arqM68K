@@ -616,6 +616,7 @@ static void ioWrite(struct X68* x, uint32_t at, uint16_t v, bool upper, bool low
 		return;
 	}
 	if (at >= 0xED0000) {
+		x->m.clock += 1;
 		if (x->m.sramOpen) {
 			uint16_t* const p = &x->sram[(at - 0xED0000) >> 1];
 			uint16_t const now = (uint16_t) ((upper ? v & 0xFF00 : *p & 0xFF00) | (lower ? v & 0xFF : *p & 0xFF));
@@ -646,12 +647,15 @@ void x68Write(struct X68* x, uint32_t at, uint16_t v, bool upper, bool lower) {
 	ioWrite(x, at, v, upper, lower);
 }
 
+// (The DMA's cycles are longer than the processor's, most in the main memory)
 bool x68BusGet(struct X68* x, uint32_t at, uint16_t* v, bool upper, bool lower) {
 	x->m.clock += 4;
 	at &= 0xFFFFFE;
 	if (at < x->ramSize) {
+		x->m.clock += 1;
 		*v = x->ram[at >> 1];
 	} else if (at >= 0xFC0000) {
+		x->m.clock += 2;
 		*v = x->ipl[(at & 0x1FFFF) >> 1];
 	} else if (at >= 0xC00000 && here(at)) {
 		*v = ioRead(x, at, upper, lower);
@@ -663,9 +667,10 @@ bool x68BusGet(struct X68* x, uint32_t at, uint16_t* v, bool upper, bool lower) 
 }
 
 bool x68BusPut(struct X68* x, uint32_t at, uint16_t v, bool upper, bool lower) {
-	x->m.clock += 4;
+	x->m.clock += 5;
 	at &= 0xFFFFFE;
 	if (at < x->ramSize) {
+		x->m.clock += 1;
 		uint16_t* const p = &x->ram[at >> 1];
 		*p = (uint16_t) ((upper ? v & 0xFF00 : *p & 0xFF00) | (lower ? v & 0xFF : *p & 0xFF));
 	} else if (at >= 0xC00000 && here(at)) {
@@ -680,8 +685,17 @@ bool x68BusPut(struct X68* x, uint32_t at, uint16_t v, bool upper, bool lower) {
 
 static uint64_t least(uint64_t a, uint64_t b) { return a < b ? a : b; }
 
+// The memory's refresh takes its share of everything: 3.7% by a real machine's copying
+static void refresh(struct X68State* m) {
+	uint64_t const owed = m->refreshOwed + (m->clock - m->refreshAt) * 38;
+	m->clock += owed >> 10;
+	m->refreshOwed = owed & 1023;
+	m->refreshAt = m->clock;
+}
+
 void x68Events(struct X68* x) {
 	struct X68State* const m = &x->m;
+	refresh(m);
 	x68VideoRun(x);
 	while (m->adpcm.playing && m->adpcm.at >> 16 <= m->clock) {
 		adpcmSample(x);
@@ -712,6 +726,7 @@ void x68Events(struct X68* x) {
 	next = timer != UINT32_MAX ? least(next, mfpClock(x, m->mfpAt + timer)) : next;
 	uint32_t const fm = x68OpmNextTimer(&m->opm);
 	next = fm != UINT32_MAX ? least(next, ((m->opmAt + fm) * x->hz + OPM_HZ - 1) / OPM_HZ) : next;
+	next = least(next, x68DmaNext(x));
 	m->next = next > m->clock ? next : m->clock + 1;
 }
 
@@ -799,6 +814,7 @@ void x68Reset(struct X68* x) {
 	m->low = 1;
 	m->contrast = 15;
 	mfpReset(&m->mfp);
+	m->refreshAt = clock;
 	m->mfpAt = clock * MFP_HZ / x->hz;
 	m->opmAt = clock * OPM_HZ / x->hz;
 	m->fdcAt = diskTime(x);
@@ -870,7 +886,7 @@ struct Header {
 };
 
 // (Its last number goes up when what a state holds changes)
-#define MARK 'a', 'r', 'q', 'X', '6', '8', 0, 2
+#define MARK 'a', 'r', 'q', 'X', '6', '8', 0, 3
 
 static size_t bodySize(const struct X68* x) {
 	return sizeof(struct Header) + x68CpuStateSize() + sizeof(x->m) + sizeof(x->sram) + sizeof(x->graphics) + sizeof(x->text) + sizeof(x->patterns) + x->ramSize + (x->hard.data ? sizeof(x->hard.kept) : 0);
@@ -936,6 +952,8 @@ bool x68LoadState(struct X68* x, const void* in, size_t size) {
 	m->sasi.at = m->sasi.phase == 10 && m->sasi.at > 5 ? 0 : m->sasi.at;
 	m->dmaTurn &= 3, m->phase &= 3, m->contrast &= 15, m->line &= 1023;
 	// (Each part goes on from where it was, which can be a while ago; but not from what no state of ours says)
+	m->dmaRests = m->dmaRests > m->clock + 65536 ? m->clock : m->dmaRests;
+	m->refreshAt = sane(m->refreshAt, m->clock, x->hz), m->refreshOwed &= 1023;
 	m->mfpAt = sane(m->mfpAt, m->clock * MFP_HZ / x->hz, MFP_HZ);
 	m->opmAt = sane(m->opmAt, m->clock * OPM_HZ / x->hz, OPM_HZ);
 	m->fdcAt = sane(m->fdcAt, diskTime(x), UINT32_MAX);

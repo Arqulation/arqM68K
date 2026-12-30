@@ -83,6 +83,16 @@ static inline void pass(unsigned clocks) {
 	}
 }
 
+// A bus cycle ends before a channel at a limited rate has the bus
+static inline void passBus(unsigned clocks) {
+	uint64_t const to = machine->m.clock + clocks;
+	if (__builtin_expect(to > machine->m.next, 0) && (machine->m.next <= machine->m.clock || x68DmaNext(machine) == UINT64_MAX)) {
+		passSlowly(to);
+	} else {
+		machine->m.clock = to;
+	}
+}
+
 static inline uint16_t fetch(uint32_t address) {
 	programs = true;
 	uint16_t const v = busRead(address, true, true);
@@ -92,7 +102,7 @@ static inline uint16_t fetch(uint32_t address) {
 
 #define m68k cpu
 #define M68K_IDLE(clocks) pass(clocks)
-#define M68K_WAIT(clocks) pass(clocks)
+#define M68K_WAIT(clocks) passBus(clocks)
 #define M68K_READ(upper, lower, address, data) busRead((address), (upper), (lower))
 #define M68K_FETCH(address) fetch(address)
 #define M68K_WRITE(upper, lower, address, data) busWrite((address), (data), (upper), (lower))

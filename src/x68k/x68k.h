@@ -93,6 +93,8 @@ struct X68 {
 	// What a save state holds. Nothing in it points outside.
 	struct X68State {
 		uint64_t clock, next;    // the processor's clocks, and when something else next happens
+		uint64_t dmaRests;       // till when the DMA has had its share
+		uint64_t refreshAt, refreshOwed;   // to when the memory's refresh is counted, and 1024ths of a clock of it left
 		uint8_t low;             // the ROM's still at 0
 		bool settled;            // the battery-backed settings have been seen to since the reset
 		uint8_t area, contrast, port3, keyControl, sramOpen, off;
@@ -190,6 +192,7 @@ void x68Pins(struct X68* x, uint8_t set, uint8_t clear);     // the 68901's
 uint16_t x68DmaRead(struct X68* x, uint32_t address);
 void x68DmaWrite(struct X68* x, uint32_t address, uint16_t v, bool upper, bool lower);
 void x68DmaAsk(struct X68* x, int channel, bool asked);
+uint64_t x68DmaNext(const struct X68* x);
 bool x68DmaBusy(const struct X68* x);                        // a channel wants the bus now
 void x68DmaRun(struct X68* x);                               // one operand
 int x68DmaVector(struct X68* x, bool take);                  // -1 when no channel interrupts
