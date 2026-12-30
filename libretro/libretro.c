@@ -719,7 +719,7 @@ static struct ArqDisk* openPrinted(const uint8_t* data, size_t size, const char*
 	}
 	return disk;
 }
-// What the loaded floppy game needs, for the options that are left at Auto
+// What the loaded floppy or hard-disk game needs, for the options that are left at Auto
 static struct Machine needs;
 
 // (A frontend without core options gives no value)
@@ -739,11 +739,14 @@ static void lookUp(const struct retro_game_info* game) {
 		}
 	}
 	disksForget();
-	enum AmiModel const model = (enum AmiModel) needs.model;
-	if (model != AMI_A500 && !findRom(amiModels[model].roms, useRom)) {
-		logger(RETRO_LOG_WARN, "arqM68K: this game needs the %s, whose %s isn't in the system folder\n", amiModels[model].name, romNames[model]);
-		needs = (struct Machine) { .model = AMI_A500 };
-	}
+}
+
+static void lookUpHard(const struct retro_game_info* game) {
+	size_t size = game->size;
+	uint8_t* const read = game->data ? NULL : arqReadFile(game->path, &size);
+	const uint8_t* const archive = game->data ? game->data : read;
+	needs = archive ? machineFor((uint32_t) crc32(crc32(0, NULL, 0), archive, (uInt) size)) : needs;
+	free(read);
 }
 
 static void chooseModel(const struct retro_game_info* game) {
@@ -751,6 +754,13 @@ static void chooseModel(const struct retro_game_info* game) {
 	needs = (struct Machine) { .model = AMI_A500 };
 	if (floppy) {
 		lookUp(game);
+	} else if (game && game->path && arqHasExtension(game->path, "lha")) {
+		lookUpHard(game);
+	}
+	enum AmiModel const model = (enum AmiModel) needs.model;
+	if (model != AMI_A500 && !findRom(amiModels[model].roms, useRom)) {
+		logger(RETRO_LOG_WARN, "arqM68K: this game needs the %s, whose %s isn't in the system folder\n", amiModels[model].name, romNames[model]);
+		needs = (struct Machine) { .model = AMI_A500 };
 	}
 	ami.model = automatic("arq_m68k_model") ? (enum AmiModel) needs.model : AMI_A500;
 	for (int i = 0; i < AMI_MODELS; i++) {
