@@ -72,7 +72,7 @@ static void levels(struct Ami* a, uint64_t slot) {
 	}
 }
 
-static void raise(struct Ami* a, uint16_t which) {
+static void intRaise(struct Ami* a, uint16_t which) {
 	a->m.chips.intreq |= which;
 	levels(a, a->m.chips.clock);
 }
@@ -224,7 +224,7 @@ static void diskCell(struct Ami* a, unsigned bit) {
 	c->diskShift = (uint16_t) (c->diskShift << 1 | bit);
 	c->diskBits++;
 	if (c->diskShift == c->diskSync) {
-		raise(a, INT_SYNC);
+		intRaise(a, INT_SYNC);
 		if (c->adkcon & 0x400) {
 			// The next word starts here. When it comes in the middle of one, as after a track's gap, that one is never stored
 			c->diskBits = c->diskBits == 16 ? 16 : 0;
@@ -350,7 +350,7 @@ static bool diskSlot(struct Ami* a) {
 		// (The last words written are still on their way to the head)
 		c->diskOn = 0;
 		c->diskCount = writes ? c->diskCount : 0;
-		raise(a, INT_DISK);
+		intRaise(a, INT_DISK);
 	}
 	return true;
 }
@@ -363,7 +363,7 @@ static void diskLength(struct Ami* a, uint16_t data) {
 	if (data & 0x8000 && c->diskLength & 0x8000 && !(data & 0x3FFF)) {
 		// (No words at all are done at once, which a protection looks for)
 		c->diskOn = 0;
-		raise(a, INT_DISK);
+		intRaise(a, INT_DISK);
 	} else if (data & 0x8000 && c->diskLength & 0x8000) {
 		if (c->writing) {
 			writeOut(a);
@@ -424,7 +424,7 @@ static void soundData(struct Ami* a, int n, uint16_t data) {
 	s->data = data;
 	if (!on) {
 		if (s->state == SOUND_OFF && !(c->intreq >> 7 >> n & 1)) {
-			raise(a, (uint16_t) (INT_SOUND << n));
+			intRaise(a, (uint16_t) (INT_SOUND << n));
 			soundPlay(a, n);
 		}
 		return;
@@ -440,7 +440,7 @@ static void soundData(struct Ami* a, int n, uint16_t data) {
 		}
 	}
 	if (first) {
-		raise(a, (uint16_t) (INT_SOUND << n));
+		intRaise(a, (uint16_t) (INT_SOUND << n));
 		s->state = SOUND_SECOND;
 		s->request = 1;
 	} else if (s->state == SOUND_SECOND) {
@@ -475,7 +475,7 @@ static void soundTick(struct Ami* a, int n) {
 	} else if (on || !(c->intreq >> 7 >> n & 1)) {
 		soundPlay(a, n);
 		if (!on || s->ended) {
-			raise(a, (uint16_t) (INT_SOUND << n));
+			intRaise(a, (uint16_t) (INT_SOUND << n));
 			s->ended = 0;
 		}
 		s->request = on;
@@ -543,7 +543,7 @@ static void soundRun(struct Ami* a, uint64_t until) {
 		// (vAmigaTS's tsre1 to tsre9 have the clock it goes, and moveRgRg the interrupt, one later)
 		if (c->serialTold) {
 			c->serialTold = 0;
-			raise(a, INT_TBE);
+			intRaise(a, INT_TBE);
 		}
 		c->serialWait = 0;
 		if (c->serialLeft) {
@@ -2190,7 +2190,7 @@ static bool blitSlot(struct Ami* a, bool taken) {
 	struct AmiChips* const c = &a->m.chips;
 	struct AmiBlitter* const b = &c->blit;
 	if (b->told && !--b->told) {
-		raise(a, INT_BLIT);
+		intRaise(a, INT_BLIT);
 	}
 	if (!b->busy || !dma(c, DMA_BLIT)) {
 		return false;
@@ -2266,7 +2266,7 @@ static void lineStart(struct Ami* a) {
 		c->longField = c->con0 & 4 ? !c->longField : c->longField;
 		c->fieldLines = (uint8_t) ((chipsSixty(a) ? AMI_LINES_NTSC : AMI_LINES_PAL) - 256 - !c->longField);
 		copperJump(c, 0);
-		raise(a, INT_VBLANK);
+		intRaise(a, INT_VBLANK);
 	}
 	if (behind.on) {
 		tellAt(drawn, TELL_LINE, c->longField, c->v);
