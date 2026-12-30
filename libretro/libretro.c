@@ -129,9 +129,13 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"How far the mouse goes for a move of yours, or of the right stick.",
 		NULL, "input", { { "50", "50%" }, { "75", "75%" }, { "100", "100%" }, { "150", "150%" }, { "200", "200%" }, { NULL, NULL } }, "100" },
 	{ "arq_m68k_osk", "On-Screen Keyboard", NULL,
-		"Select opens a keyboard over the picture. A presses a key, Y holds one down until it's pressed again, and "
-		"L and R change pages.",
+		"Select opens a keyboard over the picture. Each stick moves over half of it and L2 and R2 type, or the D-pad and A. "
+		"Y holds a key down, X deletes, Start enters, and L and R change pages. On a touch screen, touch the keys.",
 		NULL, "input", SWITCH_VALUES, "enabled" },
+	{ "arq_m68k_osk_thumbs", "Two-Thumb Typing", NULL,
+		"How two thumbs type on the on-screen keyboard. Buttons, for a controller without sticks: the D-pad moves over the "
+		"left half and A, B, X and Y over the right, and L and R type.",
+		NULL, "input", { { "sticks", "Sticks" }, { "buttons", "Buttons" }, { NULL, NULL } }, "sticks" },
 	KEY_OPTION("x", "X", "Space"),
 	KEY_OPTION("y", "Y", "Return"),
 	KEY_OPTION("start", "Start", "P"),
@@ -210,24 +214,24 @@ static const struct OskKey keyboardKeys[] = {
 	{ "ESC", 0, 0, 3, 0, 0x45 }, { "F1", 0, 3, 3, 0, 0x50 }, { "F2", 0, 6, 3, 0, 0x51 },
 	{ "F3", 0, 9, 3, 0, 0x52 }, { "F4", 0, 12, 3, 0, 0x53 }, { "F5", 0, 15, 3, 0, 0x54 },
 	{ "F6", 0, 18, 3, 0, 0x55 }, { "F7", 0, 21, 3, 0, 0x56 }, { "F8", 0, 24, 3, 0, 0x57 },
-	{ "F9", 0, 27, 3, 0, 0x58 }, { "F10", 0, 30, 4, 0, 0x59 }, { "GRV", 1, 0, 2, 0, 0x00 },
-	{ "1", 1, 2, 2, 0, 0x01 }, { "2", 1, 4, 2, 0, 0x02 }, { "3", 1, 6, 2, 0, 0x03 }, { "4", 1, 8, 2, 0, 0x04 },
-	{ "5", 1, 10, 2, 0, 0x05 }, { "6", 1, 12, 2, 0, 0x06 }, { "7", 1, 14, 2, 0, 0x07 },
-	{ "8", 1, 16, 2, 0, 0x08 }, { "9", 1, 18, 2, 0, 0x09 }, { "0", 1, 20, 2, 0, 0x0A },
-	{ "-", 1, 22, 2, 0, 0x0B }, { "=", 1, 24, 2, 0, 0x0C }, { "\\", 1, 26, 2, 0, 0x0D },
+	{ "F9", 0, 27, 3, 0, 0x58 }, { "F10", 0, 30, 4, 0, 0x59 }, { "`\n\4", 1, 0, 2, 0, 0x00 },
+	{ "1\n!", 1, 2, 2, 0, 0x01 }, { "2\n@", 1, 4, 2, 0, 0x02 }, { "3\n#", 1, 6, 2, 0, 0x03 }, { "4\n$", 1, 8, 2, 0, 0x04 },
+	{ "5\n%", 1, 10, 2, 0, 0x05 }, { "6\n\3", 1, 12, 2, 0, 0x06 }, { "7\n&", 1, 14, 2, 0, 0x07 },
+	{ "8\n*", 1, 16, 2, 0, 0x08 }, { "9\n(", 1, 18, 2, 0, 0x09 }, { "0\n)", 1, 20, 2, 0, 0x0A },
+	{ "-\n_", 1, 22, 2, 0, 0x0B }, { "=\n+", 1, 24, 2, 0, 0x0C }, { "\\\n|", 1, 26, 2, 0, 0x0D },
 	{ "BS", 1, 28, 3, 0, 0x41 }, { "DEL", 1, 31, 3, 0, 0x46 }, { "TAB", 2, 0, 3, 0, 0x42 },
 	{ "Q", 2, 3, 2, 0, 0x10 }, { "W", 2, 5, 2, 0, 0x11 }, { "E", 2, 7, 2, 0, 0x12 }, { "R", 2, 9, 2, 0, 0x13 },
 	{ "T", 2, 11, 2, 0, 0x14 }, { "Y", 2, 13, 2, 0, 0x15 }, { "U", 2, 15, 2, 0, 0x16 },
 	{ "I", 2, 17, 2, 0, 0x17 }, { "O", 2, 19, 2, 0, 0x18 }, { "P", 2, 21, 2, 0, 0x19 },
-	{ "[", 2, 23, 2, 0, 0x1A }, { "]", 2, 25, 2, 0, 0x1B }, { "RETURN", 2, 27, 7, 0, 0x44 },
+	{ "[\n\5", 2, 23, 2, 0, 0x1A }, { "]\n\6", 2, 25, 2, 0, 0x1B }, { "RETURN", 2, 27, 7, 0, 0x44 },
 	{ "CTRL", 3, 0, 4, 0, 0x63 }, { "A", 3, 4, 2, 0, 0x20 }, { "S", 3, 6, 2, 0, 0x21 }, { "D", 3, 8, 2, 0, 0x22 },
 	{ "F", 3, 10, 2, 0, 0x23 }, { "G", 3, 12, 2, 0, 0x24 }, { "H", 3, 14, 2, 0, 0x25 },
 	{ "J", 3, 16, 2, 0, 0x26 }, { "K", 3, 18, 2, 0, 0x27 }, { "L", 3, 20, 2, 0, 0x28 },
-	{ ";", 3, 22, 2, 0, 0x29 }, { "'", 3, 24, 2, 0, 0x2A }, { "CAPS", 3, 26, 4, 0, 0x62 },
-	{ "HELP", 3, 30, 4, 0, 0x5F }, { "SHIFT", 4, 0, 5, 0, 0x60 }, { "Z", 4, 5, 2, 0, 0x31 },
+	{ ";\n:", 3, 22, 2, 0, 0x29 }, { "'\n\"", 3, 24, 2, 0, 0x2A }, { "CAPS", 3, 26, 4, 0, 0x62 },
+	{ "HELP", 3, 30, 4, 0, 0x5F }, { "SHIFT\n\1", 4, 0, 5, 0, 0x60 }, { "Z", 4, 5, 2, 0, 0x31 },
 	{ "X", 4, 7, 2, 0, 0x32 }, { "C", 4, 9, 2, 0, 0x33 }, { "V", 4, 11, 2, 0, 0x34 }, { "B", 4, 13, 2, 0, 0x35 },
-	{ "N", 4, 15, 2, 0, 0x36 }, { "M", 4, 17, 2, 0, 0x37 }, { ",", 4, 19, 2, 0, 0x38 },
-	{ ".", 4, 21, 2, 0, 0x39 }, { "/", 4, 23, 2, 0, 0x3A }, { "SHIFT", 4, 25, 3, 0, 0x61 },
+	{ "N", 4, 15, 2, 0, 0x36 }, { "M", 4, 17, 2, 0, 0x37 }, { ",\n<", 4, 19, 2, 0, 0x38 },
+	{ ".\n>", 4, 21, 2, 0, 0x39 }, { "/\n?", 4, 23, 2, 0, 0x3A }, { "SHIFT\n\1", 4, 25, 3, 0, 0x61 },
 	{ "^", 4, 28, 2, 0, 0x4C }, { "ALT", 5, 0, 3, 0, 0x64 }, { "AMIGA", 5, 3, 5, 0, 0x66 },
 	{ "SPACE", 5, 8, 10, 0, 0x40 }, { "AMIGA", 5, 18, 5, 0, 0x67 }, { "ALT", 5, 23, 3, 0, 0x65 },
 	{ "{", 5, 26, 2, 0, 0x4F }, { "~", 5, 28, 2, 0, 0x4D }, { "}", 5, 30, 2, 0, 0x4E },
@@ -239,8 +243,8 @@ static const struct OskKey numberKeys[] = {
 	{ "1", 3, 0, 3, 0, 0x1D }, { "2", 3, 3, 3, 0, 0x1E }, { "3", 3, 6, 3, 0, 0x1F }, { "ENT", 3, 9, 3, 0, 0x43 },
 	{ "0", 4, 0, 3, 0, 0x0F }, { ".", 4, 3, 3, 0, 0x3C },
 };
-static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys) };
-static const struct OskPage numberPage = { "NUMBER PAD", numberKeys, sizeof(numberKeys) / sizeof(*numberKeys) };
+static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys), "BS", "RETURN" };
+static const struct OskPage numberPage = { "NUMBER PAD", numberKeys, sizeof(numberKeys) / sizeof(*numberKeys), NULL, "ENT" };
 
 static const struct {
 	unsigned id;
@@ -320,6 +324,7 @@ static void readOptions(void) {
 	stickMouse = !optionIs(environ_cb, "arq_m68k_mouse_stick", "disabled");
 	stickPad = !optionIs(environ_cb, "arq_m68k_left_stick_dpad", "disabled");
 	oskWanted = !optionIs(environ_cb, "arq_m68k_osk", "disabled");
+	oskPadThumbs(optionIs(environ_cb, "arq_m68k_osk_thumbs", "buttons"));
 	const char* const speed = optionValue(environ_cb, "arq_m68k_mouse_speed");
 	mouseSpeed = speed && atoi(speed) > 0 ? atoi(speed) : 100;
 	for (int i = 0; i < BUTTONS; i++) {
@@ -356,16 +361,7 @@ static void readInput(void) {
 		}
 	}
 	if (oskHas()) {
-		const bool* const p = pads[0];
-		unsigned held = p[RETRO_DEVICE_ID_JOYPAD_SELECT] ? OSK_TOGGLE | OSK_HOLDING : 0u;
-		if (oskTakesPad()) {
-			held |= (p[RETRO_DEVICE_ID_JOYPAD_UP] ? OSK_UP : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_DOWN] ? OSK_DOWN : 0u) |
-				(p[RETRO_DEVICE_ID_JOYPAD_LEFT] ? OSK_LEFT : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_RIGHT] ? OSK_RIGHT : 0u) |
-				(p[RETRO_DEVICE_ID_JOYPAD_A] || p[RETRO_DEVICE_ID_JOYPAD_B] ? OSK_PRESS : 0u) |
-				(p[RETRO_DEVICE_ID_JOYPAD_Y] ? OSK_LATCH : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_L] ? OSK_PREVIOUS : 0u) |
-				(p[RETRO_DEVICE_ID_JOYPAD_R] ? OSK_NEXT : 0u);
-		}
-		oskUpdate(held);
+		oskUpdate(oskButtons(input_state_cb, 0, pads[0][RETRO_DEVICE_ID_JOYPAD_SELECT]));
 		oskForEachDown(pressOsk);
 	}
 	if (oskTakesPad()) {
@@ -389,13 +385,15 @@ static void readInput(void) {
 			press(buttonKeys[i]);
 		}
 	}
-	bool const left = pads[0][RETRO_DEVICE_ID_JOYPAD_R2] || input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT);
-	bool const right = pads[0][RETRO_DEVICE_ID_JOYPAD_L2] || input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT);
-	bool const middle = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_MIDDLE);
+	// (A finger on the on-screen keyboard may come as the mouse too)
+	bool const typed = oskTakesPad() && input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED);
+	bool const left = pads[0][RETRO_DEVICE_ID_JOYPAD_R2] || (!typed && input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT));
+	bool const right = pads[0][RETRO_DEVICE_ID_JOYPAD_L2] || (!typed && input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT));
+	bool const middle = !typed && input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_MIDDLE);
 	ami.input.lines[0] |= (uint8_t) ((left ? AMI_FIRE : 0) | (right ? AMI_SECOND : 0) | (middle ? AMI_THIRD : 0));
 	bool const byStick = stickMouse && !oskTakesPad();
-	ami.input.mouseX = atSpeed(input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X) + (byStick ? stickMove(RETRO_DEVICE_ID_ANALOG_X) : 0));
-	ami.input.mouseY = atSpeed(input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y) + (byStick ? stickMove(RETRO_DEVICE_ID_ANALOG_Y) : 0));
+	ami.input.mouseX = atSpeed((typed ? 0 : input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X)) + (byStick ? stickMove(RETRO_DEVICE_ID_ANALOG_X) : 0));
+	ami.input.mouseY = atSpeed((typed ? 0 : input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y)) + (byStick ? stickMove(RETRO_DEVICE_ID_ANALOG_Y) : 0));
 	memcpy(held.keys, ami.input.keys, sizeof(held.keys));
 	held.mouseX = ami.input.mouseX, held.mouseY = ami.input.mouseY;
 	held.left = left, held.right = right;
