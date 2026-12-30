@@ -59,8 +59,9 @@ static void levels(struct Ami* a, uint64_t slot) {
 	struct AmiChips* const c = &a->m.chips;
 	uint16_t const cias = (uint16_t) ((a->m.cia[0].irq || ideAsks(a) || scsiAsks(a) || akikoAsks(a) || cdtvAsks(a) ? INT_PORTS : 0) | (a->m.cia[1].irq ? INT_EXTER : 0));
 	c->intreq |= cias;
-	uint16_t const on = c->intena & INT_MASTER ? c->intreq & c->intena & 0x3FFF : 0;
-	uint8_t const level = on & INT_EXTER ? 6 : on & (INT_RBF | INT_SYNC) ? 5 : on & 15 * INT_SOUND ? 4 : on & (INT_COPPER | INT_VBLANK | INT_BLIT) ? 3 :
+	// (The master bit can be asked for like the others, by a program or the copper, and that's a level 6 interrupt too)
+	uint16_t const on = c->intena & INT_MASTER ? c->intreq & c->intena : 0;
+	uint8_t const level = on & (INT_EXTER | INT_MASTER) ? 6 : on & (INT_RBF | INT_SYNC) ? 5 : on & 15 * INT_SOUND ? 4 : on & (INT_COPPER | INT_VBLANK | INT_BLIT) ? 3 :
 		on & INT_PORTS ? 2 : on ? 1 : 0;
 	uint8_t const last = a->m.irqWaiting ? a->m.irqLevel[a->m.irqWaiting - 1] : a->m.irq;
 	if (level != last) {
@@ -2844,7 +2845,7 @@ static void writeRegister(struct Ami* a, uint32_t reg, uint16_t data, uint64_t s
 		deniseLate(a, reg, ecs(a) ? data : data & 0x7F);
 		break;
 	case 0x09A: c->intena = setClear(c->intena, data, 0x7FFF); levels(a, slot); break;
-	case 0x09C: c->intreq = setClear(c->intreq, data, 0x3FFF); levels(a, slot); break;
+	case 0x09C: c->intreq = setClear(c->intreq, data, 0x7FFF); levels(a, slot); break;
 	case 0x09E: c->adkcon = setClear(c->adkcon, data, 0x7FFF); break;
 	case 0x100:
 		data &= ecs(a) ? 0xFFFF : 0xFF0E;   // (super-high resolution and what turns on con3 are the ECS's)
