@@ -34,9 +34,11 @@ desktop, where the game's program has to be double-clicked. With TOS 1.04 in the
 The model is an option too: the ST, the Mega ST with its blitter and clock, or the STE with its 4,096 colours, scrolling, blitter and
 sampled sound with its volumes and tone controls. The STE's extra controller ports are there with nothing plugged in.
 
-An .hdf with Atari's table of partitions, or a PC's, is a hard disk the ST starts from; an .m3u can list it with floppies. A disk
+An .hdf with Atari's table of partitions, or a PC's, is a hard disk the ST starts from; an .m3u can list it with floppies, and
+with a second hard disk after it. A disk
 with its own driver starts with TOS. For one without, put EmuTOS in the system folder (`etos512k.img`): it's used by itself then,
-and also when there's no TOS at all. The image isn't changed: what's written on it goes into a file .hdsaves in the save folder.
+and also when there's no TOS at all. The image isn't changed: what's written on it goes into a file .hdsaves in the save folder,
+one for each hard disk by its name.
 
 ## The Sharp X68000
 

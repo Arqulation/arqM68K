@@ -919,11 +919,20 @@ void stReset(struct St* st) {
 
 // --- Save states: a mark, the machine, its memory and the processor
 
-static char const mark[8] = "arqST\0\6";
+static char const mark[8] = "arqST\0\7";
 
-size_t stStateSize(const struct St* st) { return sizeof(mark) + sizeof(uint32_t) + sizeof(st->m) + st->ramSize + stCpuStateSize() + (st->hard.data ? sizeof(st->hard.kept) : 0); }
+// What's written on the hard disks, which comes last
+static size_t hardsSize(const struct St* st) {
+	size_t size = 0;
+	for (int i = 0; i < ST_HARDS; i++) {
+		size += st->hard[i].data ? sizeof(st->hard[i].kept) : 0;
+	}
+	return size;
+}
 
-static uint32_t kindOf(const struct St* st) { return st->ramSize | (uint32_t) st->model | (st->hard.data ? 0x100 : 0); }
+size_t stStateSize(const struct St* st) { return sizeof(mark) + sizeof(uint32_t) + sizeof(st->m) + st->ramSize + stCpuStateSize() + hardsSize(st); }
+
+static uint32_t kindOf(const struct St* st) { return st->ramSize | (uint32_t) st->model | (st->hard[0].data ? 0x100 : 0) | (st->hard[1].data ? 0x200 : 0); }
 
 bool stSaveState(const struct St* st, void* out) {
 	uint8_t* p = out;
@@ -933,8 +942,10 @@ bool stSaveState(const struct St* st, void* out) {
 	memcpy(p, &st->m, sizeof(st->m)), p += sizeof(st->m);
 	memcpy(p, st->ram, st->ramSize), p += st->ramSize;
 	stCpuStateSave(p), p += stCpuStateSize();
-	if (st->hard.data) {
-		memcpy(p, &st->hard.kept, sizeof(st->hard.kept));
+	for (int i = 0; i < ST_HARDS; i++) {
+		if (st->hard[i].data) {
+			memcpy(p, &st->hard[i].kept, sizeof(st->hard[i].kept)), p += sizeof(st->hard[i].kept);
+		}
 	}
 	return true;
 }
@@ -947,14 +958,23 @@ bool stLoadState(struct St* st, const void* in, size_t size) {
 	}
 	p += sizeof(mark);
 	memcpy(&ram, p, 4), p += 4;
-	if (ram != kindOf(st) || (st->hard.data && !hardIts(&st->hard, (const uint8_t*) in + stStateSize(st) - sizeof(st->hard.kept)))) {
+	if (ram != kindOf(st)) {
 		return false;
+	}
+	const uint8_t* its = (const uint8_t*) in + stStateSize(st) - hardsSize(st);
+	for (int i = 0; i < ST_HARDS; i++) {
+		if (st->hard[i].data && !hardIts(&st->hard[i], its)) {
+			return false;
+		}
+		its += st->hard[i].data ? sizeof(st->hard[i].kept) : 0;
 	}
 	memcpy(&st->m, p, sizeof(st->m)), p += sizeof(st->m);
 	memcpy(st->ram, p, st->ramSize), p += st->ramSize;
 	stCpuStateLoad(p), p += stCpuStateSize();
-	if (st->hard.data) {
-		hardLoad(&st->hard, p);
+	for (int i = 0; i < ST_HARDS; i++) {
+		if (st->hard[i].data) {
+			hardLoad(&st->hard[i], p), p += sizeof(st->hard[i].kept);
+		}
 	}
 	stHardLoaded(st);
 	struct StState* const m = &st->m;

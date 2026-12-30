@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
-// The hard disk on the ST's DMA port, as controller 0 with one drive. Atari's Engineering Hardware Specification has the port and its
+// The hard disks on the ST's DMA port, as controllers 0 and 1 with one drive each. Atari's Engineering Hardware Specification has the port and its
 // six-byte commands, which are SCSI's; its longer ones come after a first byte of $1F, as disks bigger than 1 GB have them. Sectors are 512 bytes.
 // (How long a drive takes is a guess at one of the time: nothing's known to depend on it.)
 #include "st.h"
@@ -17,12 +17,14 @@ static char const name[] = "arqM68K hard disk   ";
 static uint32_t get32(const uint8_t* p) { return (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16 | (uint32_t) p[2] << 8 | p[3]; }
 static void put32(uint8_t* p, uint32_t v) { p[0] = (uint8_t) (v >> 24), p[1] = (uint8_t) (v >> 16), p[2] = (uint8_t) (v >> 8), p[3] = (uint8_t) v; }
 
+static struct Hard* disk(struct St* st) { return &st->hard[st->m.hard.which]; }
+
 static void later(struct St* st, uint32_t microseconds) { st->m.hard.readyAt = st->m.clock + (uint64_t) microseconds * ST_HZ / 1000000; }
 
 static void ends(struct St* st, uint8_t error) {
 	struct StHard* const h = &st->m.hard;
 	h->status = error ? BAD : 0;
-	h->error = error;
+	h->error[h->which] = error;
 	h->left = h->length = 0;
 	later(st, 20);
 }
@@ -37,7 +39,7 @@ static void moves(struct St* st, unsigned length, bool out) {
 
 static void sectors(struct St* st, uint32_t from, uint32_t count, bool out) {
 	struct StHard* const h = &st->m.hard;
-	uint32_t const all = st->hard.blocks / BLOCKS, was = h->sector;
+	uint32_t const all = disk(st)->blocks / BLOCKS, was = h->sector;
 	h->sector = from;
 	if (from >= all || count > all - from) {
 		ends(st, PAST_END);
@@ -52,7 +54,7 @@ static void starts(struct St* st) {
 	struct StHard* const h = &st->m.hard;
 	const uint8_t* const c = h->command;
 	uint8_t* const b = h->buffer;
-	uint32_t const all = st->hard.blocks / BLOCKS, from = (uint32_t) (c[1] & 0x1F) << 16 | (uint32_t) c[2] << 8 | c[3];
+	uint32_t const all = disk(st)->blocks / BLOCKS, from = (uint32_t) (c[1] & 0x1F) << 16 | (uint32_t) c[2] << 8 | c[3];
 	bool const there = !(c[1] >> 5);
 	h->state = RUNS;
 	h->status = 0;
@@ -62,7 +64,7 @@ static void starts(struct St* st) {
 	}
 	switch (c[0]) {
 	case 3: {        // what was wrong: in the first controllers' four bytes, or SCSI's longer ones
-		uint8_t const error = there ? h->error : NO_DRIVE;
+		uint8_t const error = there ? h->error[h->which] : NO_DRIVE;
 		unsigned const most = c[4] ? c[4] : 4;
 		memset(b, 0, 256);
 		if (most <= 4) {
@@ -71,7 +73,7 @@ static void starts(struct St* st) {
 		} else {
 			b[0] = 0x70, b[2] = error ? 5 : 0, b[7] = 10, b[12] = error;
 		}
-		h->error = 0;
+		h->error[h->which] = 0;
 		moves(st, most, false);
 		break;
 	}
@@ -112,7 +114,7 @@ static void moved(struct St* st) {
 	}
 	if (h->out) {
 		for (unsigned i = 0; i < BLOCKS; i++) {
-			hardStore(&st->hard, h->sector * BLOCKS + i, h->buffer + i * HARD_BLOCK);
+			hardStore(disk(st), h->sector * BLOCKS + i, h->buffer + i * HARD_BLOCK);
 		}
 	}
 	h->sector++;
@@ -140,7 +142,7 @@ void stHardRun(struct St* st) {
 	}
 	if (!h->at && h->left && !h->out) {
 		for (unsigned i = 0; i < BLOCKS; i++) {
-			memcpy(h->buffer + i * HARD_BLOCK, hardBlock(&st->hard, h->sector * BLOCKS + i), HARD_BLOCK);
+			memcpy(h->buffer + i * HARD_BLOCK, hardBlock(disk(st), h->sector * BLOCKS + i), HARD_BLOCK);
 		}
 	}
 	while (h->at < h->length && stDmaByte(st, &h->buffer[h->at], h->out)) {
@@ -155,7 +157,7 @@ void stHardRun(struct St* st) {
 
 uint8_t stHardRead(struct St* st) {
 	st->m.hard.asks = 0;
-	return st->hard.data ? st->m.hard.status : 0xFF;
+	return disk(st)->data ? st->m.hard.status : 0xFF;
 }
 
 void stHardWrite(struct St* st, bool more, uint8_t v) {
@@ -164,9 +166,10 @@ void stHardWrite(struct St* st, bool more, uint8_t v) {
 	// (TOS 1.00 sends the second byte as another first one, and Atari's drives start with it: once there's a command, it takes the rest)
 	if (!more && (h->state != COMMAND || !h->count || v >> 5)) {
 		h->state = IDLE;
-		if (v >> 5 || !st->hard.data) {
+		if (v >> 5 >= ST_HARDS || !st->hard[v >> 5].data) {
 			return;
 		}
+		h->which = v >> 5, v &= 0x1F;
 		h->state = COMMAND;
 		h->count = 0, h->needs = 6;
 		if (v == 0x1F) {
@@ -194,8 +197,9 @@ void stHardReset(struct St* st) {
 
 void stHardLoaded(struct St* st) {
 	struct StHard* const h = &st->m.hard;
-	uint32_t const all = st->hard.blocks / BLOCKS;
-	h->state = h->state > RUNS || !st->hard.data ? IDLE : h->state;
+	h->which = h->which < ST_HARDS ? h->which : 0;
+	uint32_t const all = disk(st)->blocks / BLOCKS;
+	h->state = h->state > RUNS || !disk(st)->data ? IDLE : h->state;
 	h->needs = h->needs == 10 || h->needs == 12 ? h->needs : 6;
 	h->count = h->count < h->needs ? h->count : 0;
 	h->length = h->length <= SECTOR ? h->length : 0, h->at = h->at < h->length ? h->at : 0;

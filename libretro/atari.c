@@ -186,7 +186,9 @@ static bool start(retro_environment_t environ, retro_log_printf_t log, int64_t t
 static void stop(void) {
 	game[0] = 0;
 	driverless = false;
-	hardClose(&st.hard);
+	for (unsigned i = 0; i < ST_HARDS; i++) {
+		hardClose(i, &st.hard[i]);
+	}
 }
 // Atari's table of partitions, or a PC's, in the first sector
 static bool itsHard(const uint8_t* data, size_t size) {
@@ -204,9 +206,9 @@ static bool itsHard(const uint8_t* data, size_t size) {
 	return its;
 }
 
-static bool hard(retro_environment_t environ, retro_log_printf_t log, const struct retro_game_info* game) {
+static bool hard(retro_environment_t environ, retro_log_printf_t log, const struct retro_game_info* game, unsigned which) {
 	static uint8_t const mark[8] = { 'a', 'r', 'q', 'S', 'T', 0, 'h', 1 };
-	return hardOpen(environ, log, game, &st.hard, mark, itsHard, "this isn't an Atari ST's hard disk");
+	return hardOpen(environ, log, game, which, &st.hard[which], mark, itsHard, "this isn't an Atari ST's hard disk");
 }
 
 static void reset(void) { stReset(&st); }
@@ -267,8 +269,10 @@ static void run(const struct Held* held) {
 	in->mouseX = held->mouseX, in->mouseY = held->mouseY;
 	in->left = held->left, in->right = held->right;
 	stRunFrame(&st);
-	if (st.hard.data) {
-		hardFrame(&st.hard);
+	for (unsigned i = 0; i < ST_HARDS; i++) {
+		if (st.hard[i].data) {
+			hardFrame(i, &st.hard[i]);
+		}
 	}
 }
 
@@ -305,5 +309,5 @@ static void* ram(size_t* size) {
 
 static unsigned timing(void) { return sixty() ? 60 : 50; }
 
-const struct Computer atari = { "an Atari ST", &disks, &page, { "Fire", "Fire" }, look, start, itsHard, hard, stop, reset, insert, blank, drives, run, turning, picture, sound,
+const struct Computer atari = { "an Atari ST", &disks, &page, { "Fire", "Fire" }, look, start, itsHard, hard, ST_HARDS, stop, reset, insert, blank, drives, run, turning, picture, sound,
 	info, timing, sixty, stateSize, save, load, ram, NULL };

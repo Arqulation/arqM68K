@@ -88,8 +88,11 @@ struct StSamples {
 	int64_t tone[2][2][2];       // a side's bass and treble: what went in and came out last, in 4096ths
 };
 
+enum { ST_HARDS = 2 };
 struct StHard {
-	uint8_t state, asks, status, error;
+	uint8_t state, asks, status;
+	uint8_t which;               // the disk the command's for, by its controller's number
+	uint8_t error[ST_HARDS];     // each one's last
 	uint8_t command[12], count, needs;
 	uint8_t out;                 // to the disk
 	uint16_t at, length;         // in the buffer
@@ -108,7 +111,7 @@ struct St {
 	bool mono;                   // the monochrome monitor: set before power
 	struct ArqDisk* disks[2];
 	bool protect[2];
-	struct Hard hard;            // on the DMA port: set before power
+	struct Hard hard[ST_HARDS];  // on the DMA port, the first ones there are: set before power
 	int64_t startTime;           // the keyboard's clock at power, seconds since 2000 began
 	struct StInput input;
 	struct StStart start;

@@ -90,14 +90,14 @@ static bool start(retro_environment_t environ, retro_log_printf_t log, int64_t t
 // (Its table of partitions; the controller's commands reach no further than 21 bits' worth of sectors)
 static bool itsHard(const uint8_t* data, size_t size) { return size >= 0x800 && size <= (size_t) HARD_BLOCK << 21 && !memcmp(data + 0x400, "X68K", 4); }
 
-static bool hard(retro_environment_t environ, retro_log_printf_t log, const struct retro_game_info* game) {
+static bool hard(retro_environment_t environ, retro_log_printf_t log, const struct retro_game_info* game, unsigned which) {
 	static uint8_t const mark[8] = { 'a', 'r', 'q', 'X', '6', '8', 'h', 1 };
-	return hardOpen(environ, log, game, &x68.hard, mark, itsHard, "this isn't an Atari ST's hard disk or an X68000's SASI one, the only .hdf files it can read");
+	return hardOpen(environ, log, game, which, &x68.hard, mark, itsHard, "this isn't an Atari ST's hard disk or an X68000's SASI one, the only .hdf files it can read");
 }
 
 static void stop(void) {
 	x68VideoEnd();
-	hardClose(&x68.hard);
+	hardClose(0, &x68.hard);
 }
 static void reset(void) { x68Reset(&x68); }
 static void insert(unsigned drive, struct ArqDisk* disk) {
@@ -149,7 +149,7 @@ static void run(const struct Held* held) {
 	in->left = held->left, in->right = held->right;
 	x68RunFrame(&x68);
 	if (x68.hard.data) {
-		hardFrame(&x68.hard);
+		hardFrame(0, &x68.hard);
 	}
 }
 
@@ -187,5 +187,5 @@ static void* kept(size_t* size) {
 	return x68.sram;
 }
 
-const struct Computer sharp = { "an X68000", &disks, &page, { "Button A", "Button B" }, NULL, start, itsHard, hard, stop, reset, insert, blank, drives, run, turning, picture, sound,
+const struct Computer sharp = { "an X68000", &disks, &page, { "Button A", "Button B" }, NULL, start, itsHard, hard, 1, stop, reset, insert, blank, drives, run, turning, picture, sound,
 	info, timing, sixty, stateSize, save, load, ram, kept };

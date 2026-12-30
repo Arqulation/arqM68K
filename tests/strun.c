@@ -6,7 +6,7 @@
 // PICTURE=<file>.ppm at the end, KEYS="frame:scancode ..." (each held for four frames), STICK="frame:value ...", CLICK="frame ...", MOUSE="frame:x+100y ..." (each a frame's move, eight times; x and y from -49 to 49),
 // STATES=1 (saves, runs on, loads and runs again: the same picture and sound?), TRACE=1 (each fifty frames),
 // SWAP=<frame> (the second disk goes in the first drive then), THUMBS=<file> with SHOTS, WAV=<file>, PEEK=<address in hex>, 16 bytes at the end,
-// and HARD=<file> a hard disk (HARDOUT=<file>: as it is at the end)
+// and HARD=<file> a hard disk (HARDOUT=<file>: as it is at the end), and HARD2 and HARDOUT2 a second
 #include "disk.h"
 #include "st/st.h"
 
@@ -102,10 +102,15 @@ int main(int argc, char** argv) {
 	st.mono = getenv("MONO") != NULL;
 	st.model = getenv("MODEL") ? (enum StModel) (atoi(getenv("MODEL")) % 3) : ST_ST;
 	st.ramSize = (uint32_t) (getenv("RAM") ? atoi(getenv("RAM")) : 1024) << 10;
-	if (getenv("HARD")) {
-		st.hard.data = load(getenv("HARD"), &size);
-		st.hard.blocks = (uint32_t) (size / HARD_BLOCK);
-		st.hard.over = calloc(1, st.hard.blocks / 8 + 1);
+	static const char* const hards[ST_HARDS] = { "HARD", "HARD2" };
+	static const char* const hardsOut[ST_HARDS] = { "HARDOUT", "HARDOUT2" };
+	for (int i = 0; i < ST_HARDS; i++) {
+		struct Hard* const h = &st.hard[i];
+		if (getenv(hards[i])) {
+			h->data = load(getenv(hards[i]), &size);
+			h->blocks = (uint32_t) (size / HARD_BLOCK);
+			h->over = calloc(1, h->blocks / 8 + 1);
+		}
 	}
 	stPower(&st);
 	struct ArqDisk* later = NULL;
@@ -165,11 +170,15 @@ int main(int argc, char** argv) {
 	if (wave) {
 		fclose(wave), wave = NULL;
 	}
-	if (getenv("HARD")) {
-		printf("hard disk: %u writes, %u blocks kept\n", st.hard.writes, st.hard.kept.count);
-		FILE* const f = getenv("HARDOUT") ? fopen(getenv("HARDOUT"), "wb") : NULL;
-		for (uint32_t n = 0; f && n < st.hard.blocks; n++) {
-			fwrite(hardBlock(&st.hard, n), 1, HARD_BLOCK, f);
+	for (int i = 0; i < ST_HARDS; i++) {
+		const struct Hard* const h = &st.hard[i];
+		if (!h->data) {
+			continue;
+		}
+		printf("hard disk: %u writes, %u blocks kept\n", h->writes, h->kept.count);
+		FILE* const f = getenv(hardsOut[i]) ? fopen(getenv(hardsOut[i]), "wb") : NULL;
+		for (uint32_t n = 0; f && n < h->blocks; n++) {
+			fwrite(hardBlock(h, n), 1, HARD_BLOCK, f);
 		}
 		if (f) {
 			fclose(f);

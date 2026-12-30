@@ -8,9 +8,11 @@
 #include "libretro.h"
 
 // Reads it, with what was kept of it: false, with the frontend told what it isn't, when it isn't the machine's own. The mark's the kept file's.
-bool hardOpen(retro_environment_t environ, retro_log_printf_t log, const struct retro_game_info* game, struct Hard* h, const uint8_t mark[8],
+// And which of the machine's it is, from 0
+enum { HARD_FILES = 2 };
+bool hardOpen(retro_environment_t environ, retro_log_printf_t log, const struct retro_game_info* game, unsigned which, struct Hard* h, const uint8_t mark[8],
 	bool (*its)(const uint8_t* data, size_t size), const char* isnt);
-void hardFrame(const struct Hard* h);        // once a frame: keeps what's written once a second has gone by without more
-void hardClose(struct Hard* h);
+void hardFrame(unsigned which, const struct Hard* h);   // once a frame: keeps what's written once a second has gone by without more
+void hardClose(unsigned which, struct Hard* h);
 
 #endif

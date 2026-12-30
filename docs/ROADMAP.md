@@ -90,7 +90,7 @@ every game of its kind starts and answers input.
 - [x] The Mega ST: its blitter and clock
 - [x] The STE: 4,096 colours, scrolling, wider lines, sampled sound, its volumes and tone controls (between 50 Hz and 15 kHz
   their curve is a guess). Left: something to plug into the extra controller ports
-- [x] A hard disk on the DMA port, with floppies beside it. Left: more than one of them
+- [x] One or two hard disks on the DMA port, with floppies beside them
 
 ## 7. The Sharp X68000
 
