@@ -102,6 +102,12 @@ every game of its kind starts and answers input.
 - [ ] SCSI disks with the later models' ROMs. The XVI, the Compact and the 68030
 - [ ] MIDI
 
+## 8. The Philips CD-i
+
+Not started here.
+
+- [ ] The CD-i 200 and 220 (the SCC68070 and the MCD212): the player's own screen, then discs and sound
+
 ## How the hardware is decided
 
 As Arqulators' docs/STRUCTURE.md says: the makers' manuals first, then tests on the hardware. What isn't
