@@ -45,7 +45,7 @@ bool stBlitBusy(const struct St* st) { return st->m.blitter.r[CONTROL] & BUSY; }
 
 static uint16_t load(struct St* st, uint32_t at) {
 	st->m.clock += 4;
-	return stDmaRead(st, at);
+	return st->m.blitter.bus = stDmaRead(st, at);
 }
 
 // The bus is the blitter's: a turn of it
@@ -64,26 +64,30 @@ void stBlitRun(struct St* st) {
 	while (lines && st->m.clock < until) {
 		bool const first = !b->within, last = left == 1;
 		if (first) {
-			b->reads = (uint32_t) (b->wide ? b->wide : 65536) + (r[SHIFT] & EXTRA ? 1 : 0) - (r[SHIFT] & NOT_LAST ? 1 : 0);
+			b->reads = (uint32_t) (b->wide ? b->wide : 65536) + (r[SHIFT] & EXTRA ? 1 : 0) - (r[SHIFT] & NOT_LAST && b->wide != 1 ? 1 : 0);
 			b->within = 1;
 		}
-		if (takes) {
+		// The word that isn't to be read is instead what was on the bus last, the target's if that's read. A line's only word is both
+		// its first, which is always read, and its last
+		bool const stale = takes && last && r[SHIFT] & NOT_LAST;
+		if (takes && !(stale && !first)) {
 			for (int i = first && r[SHIFT] & EXTRA ? 2 : 1; i; i--) {
-				bool const reads = b->reads != 0;
-				uint32_t const v = reads ? load(st, from) : 0;
-				b->words = back ? b->words >> 16 | v << 16 : b->words << 16 | v;
-				if (reads) {
-					from = moved(from, word(r, --b->reads ? X_STEP : Y_STEP));
-				}
+				b->words = b->words << 16 | load(st, from);
+				from = moved(from, word(r, --b->reads ? X_STEP : Y_STEP));
 			}
 		}
-		unsigned const source = b->words >> shift & 0xFFFF, pattern = word(r, (int) (smudge ? source & 15 : line) * 2);
-		unsigned const s = (halftone & 2 ? source : 0xFFFF) & (halftone & 1 ? pattern : 0xFFFF);
 		unsigned const mask = word(r, MASKS + (first ? 0 : last ? 4 : 2));
 		unsigned const d = mixes || mask != 0xFFFF ? load(st, to) : 0;
+		if (stale) {
+			b->words = b->words << 16 | b->bus;
+		}
+		uint32_t const words = back ? b->words >> 16 | b->words << 16 : b->words;
+		unsigned const source = words >> shift & 0xFFFF, pattern = word(r, (int) (smudge ? source & 15 : line) * 2);
+		unsigned const s = (halftone & 2 ? source : 0xFFFF) & (halftone & 1 ? pattern : 0xFFFF);
 		unsigned const v = (op & 1 ? s & d : 0) | (op & 2 ? s & ~d : 0) | (op & 4 ? ~s & d : 0) | (op & 8 ? ~s & ~d : 0);
 		st->m.clock += 4;
-		stDmaWrite(st, to, (uint16_t) ((v & mask) | (d & ~mask)));
+		b->bus = (uint16_t) ((v & mask) | (d & ~mask));
+		stDmaWrite(st, to, b->bus);
 		to = moved(to, word(r, last ? TO_Y_STEP : TO_X_STEP));
 		left = (left - 1) & 0xFFFF;
 		if (last) {

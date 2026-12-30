@@ -10,7 +10,7 @@
 #include <string.h>
 
 enum { LEFT = 24, MONO_LEFT = 20 };   // the clock of a line that's the picture's first
-enum { MONO = 2 };
+enum { MONO = 2, MONO_CLOCKS = 224 };
 
 static bool sixty(const struct St* st) { return !(st->m.sync & 2); }
 
@@ -104,14 +104,15 @@ static inline void draw(struct St* st) {
 
 static void lineEnds(struct St* st) {
 	struct StState* const m = &st->m;
-	bool const mono = m->shift & MONO;
+	bool const mono = m->lineClocks == MONO_CLOCKS;   // (as the line was, whatever the mode is just now)
+	bool const brief = m->lineClocks == 508;         // (one at 60 Hz from its start: a frame's length goes by that, a border's by its end)
 	m->lineAt += m->lineClocks;
 	m->at = 0;
 	m->line++;
 	m->across = m->scrolls = 0;
-	m->lineClocks = mono ? 224 : 512;
+	m->lineClocks = 512;
 	m->hbl = 1;
-	if (m->line >= (mono ? 501 : sixty(st) ? 263 : 313)) {
+	if (m->line >= (mono ? 501 : 313) || (brief && m->line == 263)) {
 		m->line = 0;
 		m->down = 0;
 		m->vbl = 1;
@@ -119,9 +120,9 @@ static void lineEnds(struct St* st) {
 		m->sixty = sixty(st);
 		st->frameDone = true;
 	}
-	if (m->line == (mono || sixty(st) ? 34 : 63)) {
+	if (m->line == (mono || m->sixtyNext ? 34 : 63)) {
 		m->down = 1;
-	} else if (m->line == (mono ? 434 : sixty(st) ? 234 : 263)) {
+	} else if (m->line == (mono ? 434 : m->sixtyNext ? 234 : 263)) {
 		m->down = 0;
 	}
 }
@@ -165,6 +166,7 @@ void stVideoRun(struct St* st) {
 	struct StState* const m = &st->m;
 	while (m->lineAt + m->at + 4 <= m->clock) {
 		bool const mono = m->shift & MONO;
+		m->counted[1] = m->counted[0], m->counted[0] = m->counter;
 		if (__builtin_expect(m->scroll && m->scrollEarly, 0) && m->at + ahead(st) == (mono ? 4 : sixty(st) ? 52 : 56)) {
 			begin(st);
 		}
@@ -178,9 +180,11 @@ void stVideoRun(struct St* st) {
 			break;
 		case 56: if (!mono && !sixty(st)) { begin(st); } break;
 		case 164: if (mono) { enable(st, false); } break;
+		case MONO_CLOCKS - 4: if (mono) { m->lineClocks = MONO_CLOCKS; } break;
 		case 372: if (!mono && sixty(st)) { enable(st, false); } break;
 		case 376: if (!mono && !sixty(st)) { enable(st, false); } break;
 		case 464: enable(st, false); break;
+		case 500: m->sixtyNext = sixty(st); break;   // (when it's settled which lines the picture begins and ends at)
 		default: break;
 		}
 		draw(st);
@@ -209,7 +213,7 @@ void stVideoRun(struct St* st) {
 uint64_t stVideoNext(const struct St* st) {
 	const struct StState* const m = &st->m;
 	uint16_t const stops[] = { 60, 168, 380, 468 };
-	uint64_t next = m->lineAt + m->lineClocks;
+	uint64_t next = m->lineAt + (m->shift & MONO && m->at < MONO_CLOCKS ? MONO_CLOCKS : m->lineClocks);
 	for (int i = 0; i < 4; i++) {
 		if (m->at < stops[i] && m->lineAt + stops[i] < next) {
 			next = m->lineAt + stops[i];

@@ -568,13 +568,38 @@ void stSoundRun(struct St* st) {
 
 // --- The registers
 
-static bool nothingAt(const struct St* st, uint32_t a) {
-	if ((st->model != ST_ST && a >= 0xFF8A00 && a < 0xFF8A40) ||
-			(st->model == ST_STE && ((a >= 0xFF8900 && a < 0xFF8940) || (a >= 0xFF9200 && a < 0xFF9240)))) {
-		return false;
+// Which addresses a chip answers at depends on the halves of the word asked for, and on the model's glue chip. As measured on
+// a 1040 STf, a Mega ST and an STE, for reads
+static bool nothingAt(const struct St* st, uint32_t a, bool upper, bool lower) {
+	bool const word = upper && lower;
+	switch (a >> 8 & 0xFF) {
+	case 0x80: return st->model == ST_ST ? a != 0xFF8000 || !lower : a >= (st->model == ST_MEGA ? 0xFF800E : 0xFF8010);
+	case 0x82:
+		if (a >= 0xFF8210) {
+			return a < 0xFF8240 || a >= 0xFF8280;
+		}
+		return st->model == ST_ST ? !lower && a != 0xFF820A : st->model == ST_MEGA && a == 0xFF820E;
+	case 0x86:
+		if (a == 0xFF8604 || a == 0xFF8606) {
+			return !word;
+		}
+		return a < 0xFF8608 || a >= 0xFF8610 || (st->model == ST_ST ? !lower : st->model == ST_MEGA && a == 0xFF860E);
+	case 0x88: return false;
+	case 0x89: return st->model != ST_STE || a >= 0xFF8940;
+	case 0x8A: return st->model == ST_ST || a >= 0xFF8A40;
+	case 0x90: return st->model != ST_STE || a != 0xFF9000;
+	case 0x92:
+		if (st->model != ST_STE) {
+			return true;
+		}
+		if (a == 0xFF9220 || a == 0xFF9222) {
+			return !word;
+		}
+		return a != 0xFF9202 && (!lower || !(a == 0xFF9200 || (a >= 0xFF9210 && a < 0xFF9218)));
+	case 0xFA: return a >= 0xFFFA40 || !lower;
+	case 0xFC: case 0xFD: return false;
+	default: return true;
 	}
-	return !(a < 0xFF8010 || (a >= 0xFF8200 && a < 0xFF8210) || (a >= 0xFF8240 && a < 0xFF8280) || (a >= 0xFF8600 && a < 0xFF8610)
-		|| (a >= 0xFF8800 && a < 0xFF8900) || (a >= 0xFFFA00 && a < 0xFFFA40) || (a >= 0xFFFC00 && a < 0xFFFE00));
 }
 
 static uint8_t get(struct St* st, uint32_t a) {
@@ -596,7 +621,7 @@ static uint8_t get(struct St* st, uint32_t a) {
 	case 0xFF8203: return m->baseMid;
 	case 0xFF8205: case 0xFF8207: case 0xFF8209:
 		stVideoRun(st);
-		return (uint8_t) (m->counter >> (0xFF8209 - a) * 4);
+		return (uint8_t) (m->counted[1] >> (0xFF8209 - a) * 4);   // (a word counts once it's been read)
 	case 0xFF820A: return m->sync | 0xFC;
 	case 0xFF8260: return m->shift | 0xFC;
 	case 0xFF8609: case 0xFF860B: case 0xFF860D:
@@ -635,6 +660,7 @@ static void put(struct St* st, uint32_t a, uint8_t v) {
 		case 0xFF8205: case 0xFF8207: case 0xFF8209:
 			stVideoRun(st);
 			m->counter = withByte(m->counter, v, (0xFF8209 - a) * 4);
+			m->counted[0] = m->counted[1] = m->counter;
 			return;
 		case 0xFF820D: stVideoRun(st), m->baseLow = v & 0xFE; return;
 		case 0xFF820F: stVideoRun(st), m->wider = v; return;
@@ -677,10 +703,12 @@ static void put(struct St* st, uint32_t a, uint8_t v) {
 
 static bool isCalendar(const struct St* st, uint32_t a) { return st->model == ST_MEGA && a >= 0xFFFC20 && a < 0xFFFC40; }
 
-// How long each chip keeps the processor: the 68901 four clocks, the 6850s until their own slow clock comes round
+// How long each chip keeps the processor: the sound chip a clock, the 68901 four clocks, the 6850s until their own slow clock comes round
 static void waits(struct St* st, uint32_t a) {
 	struct StState* const m = &st->m;
-	if (a < 0xFFFA00) {
+	if (a >> 8 == 0xFF88) {
+		m->clock++;   // (it isn't on the memory's bus, so only the next access that is waits for its turn: two in a row take four clocks more, not eight)
+	} else if (a < 0xFFFA00) {
 		m->clock = (m->clock + 3) & ~3ull;
 	} else if (a < 0xFFFC00 || isCalendar(st, a)) {
 		m->clock += 4;
@@ -702,7 +730,7 @@ static struct Rp5c01* calendar(struct St* st, uint32_t a) {
 }
 
 uint16_t stIoRead(struct St* st, uint32_t a, bool upper, bool lower) {
-	if (nothingAt(st, a)) {
+	if (nothingAt(st, a, upper, lower)) {
 		stBusError(a | !upper, true);
 	}
 	waits(st, a);
@@ -720,7 +748,7 @@ uint16_t stIoRead(struct St* st, uint32_t a, bool upper, bool lower) {
 }
 
 void stIoWrite(struct St* st, uint32_t a, uint16_t v, bool upper, bool lower) {
-	if (nothingAt(st, a)) {
+	if (nothingAt(st, a, upper, lower)) {
 		stBusError(a | !upper, false);
 	}
 	waits(st, a);
@@ -764,7 +792,7 @@ uint16_t stDmaRead(struct St* st, uint32_t a) {
 	if (in < st->romSize) {
 		return (uint16_t) (st->rom[in] << 8 | st->rom[in + 1]);
 	}
-	return a < 0xFF8000 || nothingAt(st, a) || (a & 0xFFFFC0) == 0xFF8A00 ? 0xFFFF : stIoRead(st, a, true, true);
+	return a < 0xFF8000 || nothingAt(st, a, true, true) || (a & 0xFFFFC0) == 0xFF8A00 ? 0xFFFF : stIoRead(st, a, true, true);
 }
 
 void stDmaWrite(struct St* st, uint32_t a, uint16_t v) {
@@ -774,7 +802,7 @@ void stDmaWrite(struct St* st, uint32_t a, uint16_t v) {
 		if (at != UINT32_MAX) {
 			st->ram[at] = (uint8_t) (v >> 8), st->ram[at + 1] = (uint8_t) v;
 		}
-	} else if (a >= 0xFF8000 && !nothingAt(st, a) && (a & 0xFFFFC0) != 0xFF8A00) {
+	} else if (a >= 0xFF8000 && !nothingAt(st, a, true, true) && (a & 0xFFFFC0) != 0xFF8A00) {
 		stIoWrite(st, a, v, true, true);
 	}
 }
@@ -919,7 +947,7 @@ void stReset(struct St* st) {
 
 // --- Save states: a mark, the machine, its memory and the processor
 
-static char const mark[8] = "arqST\0\7";
+static char const mark[8] = "arqST\0\10";
 
 // What's written on the hard disks, which comes last
 static size_t hardsSize(const struct St* st) {
@@ -984,8 +1012,8 @@ bool stLoadState(struct St* st, const void* in, size_t size) {
 	m->at &= 0x1FC, m->lineClocks = m->lineClocks == 224 || m->lineClocks == 508 ? m->lineClocks : 512;
 	m->line = m->line > 501 ? 0 : m->line;
 	m->starting = m->starting && st->start.count;
-	m->across &= 1, m->down &= 1, m->sixty &= 1;
-	m->counter &= 0x3FFFFE, m->dmaAt &= 0x3FFFFE, m->dmaFill &= 15, m->dmaBytes &= 511;
+	m->across &= 1, m->down &= 1, m->sixty &= 1, m->sixtyNext &= 1;
+	m->counter &= 0x3FFFFE, m->counted[0] &= 0x3FFFFE, m->counted[1] &= 0x3FFFFE, m->dmaAt &= 0x3FFFFE, m->dmaFill &= 15, m->dmaBytes &= 511;
 	m->soundSteps = m->soundSteps > 8 ? 0 : m->soundSteps, m->soundPhase %= ST_HZ, m->diskLeft %= ST_HZ;
 	// (Times too far from the clock are of no state it saved)
 	uint64_t const now = m->clock;

@@ -70,7 +70,8 @@ struct StBlitter {
 	uint8_t r[64];               // its registers, as they're in memory
 	uint16_t wide;               // the words of a line
 	uint8_t within;              // a line's begun
-	uint32_t reads, words;       // the line's reads to come, and the last two words
+	uint16_t bus;                // what was on it last
+	uint32_t reads, words;       // the line's reads to come, and the last two words, the newest low
 	uint64_t at;                 // when it has the bus again
 };
 
@@ -127,7 +128,7 @@ struct St {
 		uint8_t down, across;    // the display's enabled: this line, and here in it
 		uint8_t sync, shift;
 		uint8_t baseHigh, baseMid;
-		uint32_t counter;
+		uint32_t counter, counted[2];   // and what it was four and eight clocks ago
 		uint16_t palette[16];
 		uint16_t words[4], drawing[4];
 		// The STE's: words more to each line, dots it begins in, and how; and the line's words when it does
@@ -136,7 +137,7 @@ struct St {
 		uint16_t scrollAt, scrollStop, stream[128];
 		uint8_t fetched, drawn;  // words of the next sixteen clocks', and how many of this one's are out (16: none left)
 		uint64_t enableAt[2];    // when timer B hears of the enable's end and beginning, 0 for not
-		uint8_t top, sixty;
+		uint8_t top, sixty, sixtyNext;   // (the last by the end of a line)
 		uint8_t starting;        // the disk's program is still to be started
 		// The DMA chip's
 		uint16_t dmaMode, dmaBus;   // what last passed between the processor and the disk chip
