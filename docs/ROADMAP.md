@@ -89,7 +89,8 @@ every game of its kind starts and answers input.
   keyboard's ROM is needed too
 - [x] The Mega ST: its blitter and clock
 - [x] The STE: 4,096 colours, scrolling, wider lines, sampled sound, its volumes and tone controls (between 50 Hz and 15 kHz
-  their curve is a guess), and the Jaguar's pads in its extra controller ports. Left: paddles and a light gun there
+  their curve is a guess), and the Jaguar's pads, paddles or a light gun in its extra controller ports. Guesses, as Atari's
+  papers don't say: the gun's trigger is low when it's pulled, and its position counts from the display's corner
 - [x] One or two hard disks on the DMA port, with floppies beside them
 - [x] What free test programs with real machines' results check: instruction times, the bus errors of the ST, Mega ST and STE, the
   blitter's source words, and a picture with all four borders open

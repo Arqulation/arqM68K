@@ -604,8 +604,12 @@ static bool nothingAt(const struct St* st, uint32_t a, bool upper, bool lower) {
 
 // The STE's controller ports, with nothing or the Jaguar's pads in them. What a program writes to the low
 // byte of $FF9202 pulls rows low; Atari says only until it's read, but the ways to read a pad known here
-// write for each row anyway
+// write for each row anyway.
+// Paddles' buttons are on the lines a stick's left and right would be, which are two of those rows'. (Atari's text
+// numbers their bits differently from its own drawing; these are the lines it names.) A light gun's trigger is on the
+// one for up, as Atari's XG-1 has it: that it's low when pulled is a guess
 static uint8_t padGet(const struct St* st, uint32_t a) {
+	const struct StInput* const in = &st->input;
 	uint8_t lines[2] = { 0, 0 };
 	for (int i = 0; i < 8; i++) {
 		lines[i >> 2] |= st->m.padRows >> i & 1 ? st->input.pads[i >> 2][i & 3] : 0;
@@ -613,7 +617,12 @@ static uint8_t padGet(const struct St* st, uint32_t a) {
 	switch (a) {
 	case 0xFF9201: return (uint8_t) ~(lines[0] >> 4 | (lines[1] >> 4) << 2);
 	case 0xFF9202: return (uint8_t) ~((lines[0] & 15) | lines[1] << 4);
-	case 0xFF9203: return (uint8_t) ~st->m.padRows;
+	case 0xFF9203: return (uint8_t) ~(st->m.padRows | (in->paddles ? in->paddleButtons[0] << 2 | in->paddleButtons[1] << 6 : 0) | (in->gun && in->gunTrigger));
+	case 0xFF9211: case 0xFF9213: case 0xFF9215: case 0xFF9217: return in->paddles ? in->paddle[a >> 2 & 1][a >> 1 & 1] : 0xFF;
+	case 0xFF9220: return in->gun ? in->gunX >> 8 & 3 : 0xFF;
+	case 0xFF9221: return in->gun ? (uint8_t) in->gunX : 0xFF;
+	case 0xFF9222: return in->gun ? in->gunY >> 8 & 3 : 0xFF;
+	case 0xFF9223: return in->gun ? (uint8_t) in->gunY : 0xFF;
 	default: return 0xFF;
 	}
 }

@@ -63,6 +63,16 @@ static void frame(int n) {
 	for (int i = 0; i < 4; i++) {
 		st.input.pads[0][i] = st.input.pads[1][(i + 1) & 3] = (uint8_t) (pads >> i * 8);
 	}
+	// PADDLES="frame:0x12345678...": the first port's X and Y, then the second's, with the first's X's button and the
+	// second's Y's held. GUN="frame:0x123045...": where it points, X then Y, with its trigger pulled
+	uint32_t const turned = (uint32_t) at("PADDLES", n, 8), aim = (uint32_t) at("GUN", n, 8);
+	st.input.paddles = turned != 0;
+	for (int i = 0; i < 4; i++) {
+		st.input.paddle[i >> 1][i & 1] = (uint8_t) (turned >> (24 - i * 8));
+	}
+	st.input.paddleButtons[0] = 1, st.input.paddleButtons[1] = 2;
+	st.input.gun = st.input.gunTrigger = aim != 0;
+	st.input.gunX = aim >> 12 & 1023, st.input.gunY = aim & 1023;
 	st.input.left = at("CLICK", n, 4);
 	long const mouse = at("MOUSE", n, 8) + 5050, down = mouse / 100 - 50;
 	st.input.mouseX = (int) (mouse % 100 - 50), st.input.mouseY = (int) down;

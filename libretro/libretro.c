@@ -118,8 +118,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_m68k_pads", "Controller Type", NULL,
 		"Auto: the CD32 has its own pads and the other machines joysticks. Some hard-disk games use a CD32 pad's buttons too. "
 		"A is its red button, B blue, X yellow, Y green, L and R the shoulders and Start is play; with joysticks, those past A and B press keys. "
-		"Jaguar pads go in the STE's two extra ports, for the few games that read them: Y is C, X option, Start pause, L *, R # and L3 0.",
-		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joysticks" }, { "cd32", "CD32 Pads" }, { "jaguar", "Jaguar Pads (STE)" }, { NULL, NULL } }, "auto" },
+		"Jaguar pads go in the STE's two extra ports, for the few games that read them: Y is C, X option, Start pause, L *, R # and L3 0. "
+		"So do paddles, which the left stick turns, X's across and Y's up and down, with A and B their buttons; and a light gun, which a touch or the mouse aims and fires.",
+		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joysticks" }, { "cd32", "CD32 Pads" }, { "jaguar", "Jaguar Pads (STE)" },
+			{ "paddles", "Paddles (STE)" }, { "gun", "Light Gun (STE)" }, { NULL, NULL } }, "auto" },
 	{ "arq_m68k_left_stick_dpad", "Left Stick as D-Pad", NULL,
 		"The left stick presses the D-pad too. Off: the game ignores the left stick.",
 		NULL, "input", SWITCH_VALUES, "enabled" },
@@ -280,7 +282,7 @@ static const struct {
 	{ RETRO_DEVICE_ID_JOYPAD_L, 1, 1, "*" }, { RETRO_DEVICE_ID_JOYPAD_R, 3, 1, "#" }, { RETRO_DEVICE_ID_JOYPAD_L3, 2, 1, "0" },
 };
 enum { JAGUAR_BUTTONS = sizeof(jaguarButtons) / sizeof(*jaguarButtons) };
-static bool jaguarPads;   // chosen, and the machine has their ports
+static bool jaguarPads, paddles, lightGun;   // chosen, and the machine has their ports
 
 static bool padHas(unsigned id) {
 	for (int i = 0; jaguarPads && i < JAGUAR_BUTTONS; i++) {
@@ -318,9 +320,9 @@ static void giveDescriptors(void) {
 		for (int i = 0; ami.input.pads && i < PAD_BUTTONS; i++) {
 			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, padButtons[i].id, padButtons[i].name };
 		}
-		if (stickPad) {
-			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Left / Right" };
-			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Up / Down" };
+		if (stickPad || paddles) {
+			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, paddles ? "X Paddle" : "Left / Right" };
+			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, paddles ? "Y Paddle" : "Up / Down" };
 		}
 	}
 	for (int i = 0; i < BUTTONS; i++) {
@@ -348,7 +350,9 @@ static void readOptions(void) {
 	optionsRefresh(environ_cb);
 	ami.input.port = optionIs(environ_cb, "arq_m68k_port1", "mouse") ? AMI_PORT_MOUSE :
 		optionIs(environ_cb, "arq_m68k_port1", "joystick") ? AMI_PORT_JOYSTICK : AMI_PORT_AUTO;
-	jaguarPads = other && other->jaguarPads && other->jaguarPads() && optionIs(environ_cb, "arq_m68k_pads", "jaguar");
+	jaguarPads = other && other->extraPorts && other->extraPorts() && optionIs(environ_cb, "arq_m68k_pads", "jaguar");
+	paddles = other && other->extraPorts && other->extraPorts() && optionIs(environ_cb, "arq_m68k_pads", "paddles");
+	lightGun = other && other->extraPorts && other->extraPorts() && optionIs(environ_cb, "arq_m68k_pads", "gun");
 	ami.input.pads = !other && (optionIs(environ_cb, "arq_m68k_pads", "cd32") || (ami.model == AMI_CD32 && !optionIs(environ_cb, "arq_m68k_pads", "joystick")));
 	stickMouse = !optionIs(environ_cb, "arq_m68k_mouse_stick", "disabled");
 	stickPad = !optionIs(environ_cb, "arq_m68k_left_stick_dpad", "disabled");
@@ -384,7 +388,7 @@ static void readInput(void) {
 	keysRead(input_state_cb, heldKeys, press);
 	bool pads[2][16];
 	for (unsigned port = 0; port < 2; port++) {
-		unsigned const pushed = stickPad ? stickDpadHeld(input_state_cb, port) : 0;
+		unsigned const pushed = stickPad && !paddles ? stickDpadHeld(input_state_cb, port) : 0;
 		for (unsigned id = 0; id < 16; id++) {
 			pads[port][id] = input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) || (pushed >> id & 1);
 		}
@@ -401,6 +405,24 @@ static void readInput(void) {
 	for (int i = 0; jaguarPads && i < 2 * JAGUAR_BUTTONS; i++) {
 		unsigned const port = (unsigned) i / JAGUAR_BUTTONS, b = (unsigned) i % JAGUAR_BUTTONS;
 		held.jaguar[port][jaguarButtons[b].row] |= pads[port][jaguarButtons[b].id] ? jaguarButtons[b].line : 0;
+	}
+	held.paddles = paddles;
+	for (unsigned port = 0; paddles && port < 2; port++) {
+		held.paddleButtons[port] = (uint8_t) (pads[port][RETRO_DEVICE_ID_JOYPAD_A] | pads[port][RETRO_DEVICE_ID_JOYPAD_B] << 1);
+		for (unsigned axis = 0; axis < 2 && !(port == 0 && oskTakesPad()); axis++) {
+			held.paddle[port][axis] = (uint8_t) ((input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, axis) + 32768) >> 8);
+		}
+	}
+	held.gun = lightGun, held.gunSees = held.gunTrigger = false;
+	if (lightGun && !oskTakesPad()) {
+		// (A finger or the mouse, or else a gun of the frontend's own)
+		bool const touched = input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED);
+		bool const fires = input_state_cb(0, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER);
+		int const x = touched ? input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) : input_state_cb(0, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X);
+		int const y = touched ? input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) : input_state_cb(0, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y);
+		held.gunTrigger = touched || fires;
+		held.gunSees = touched || (fires && !input_state_cb(0, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN));
+		held.gunX = (uint16_t) (x + 32768), held.gunY = (uint16_t) (y + 32768);
 	}
 	// Controller 1 is the joystick in port 2, and controller 2 the one in the mouse's
 	for (unsigned port = 0; port < 2; port++) {
@@ -419,8 +441,8 @@ static void readInput(void) {
 			press(buttonKeys[i]);
 		}
 	}
-	// (A finger on the on-screen keyboard may come as the mouse too)
-	bool const typed = oskTakesPad() && input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED);
+	// (A finger on the on-screen keyboard may come as the mouse too, and the light gun's does)
+	bool const typed = lightGun || (oskTakesPad() && input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED));
 	bool const left = pads[0][RETRO_DEVICE_ID_JOYPAD_R2] || (!typed && input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT));
 	bool const right = pads[0][RETRO_DEVICE_ID_JOYPAD_L2] || (!typed && input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT));
 	bool const middle = !typed && input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_MIDDLE);

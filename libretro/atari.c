@@ -246,6 +246,23 @@ static const uint8_t* blank(size_t* size) {
 	return disk;
 }
 
+static bool sixty(void) { return !st.mono && st.m.sixty; }
+
+// Where the light gun points. Atari has the position in low resolution's dots, half as many in high resolution's width; that it's
+// from the display's own corner is a guess. Out in the border it keeps what it last saw
+static void aim(const struct Held* held) {
+	bool const fast = sixty();
+	struct StInput* const in = &st.input;
+	static uint16_t lastX, lastY;
+	int const dot = held->gunX * st.width >> 16, row = held->gunY * st.height >> 16;
+	int const x = st.mono ? dot / 4 : (dot - (fast ? 88 : 96)) / 2, y = st.mono ? row : row - (fast ? 20 : 29);
+	if (held->gunSees && dot >= (st.mono ? 0 : fast ? 88 : 96) && y >= 0 && x < (st.mono ? 160 : 320) && y < (st.mono ? 400 : 200)) {
+		lastX = (uint16_t) x, lastY = (uint16_t) y;
+	}
+	in->gun = held->gun, in->gunTrigger = held->gunTrigger;
+	in->gunX = lastX, in->gunY = lastY;
+}
+
 static void run(const struct Held* held) {
 	struct StInput* const in = &st.input;
 	static const struct { uint8_t id, line; } lines[] = {
@@ -267,6 +284,10 @@ static void run(const struct Held* held) {
 	bool const mouse = held->mouseX || held->mouseY || held->left || held->right;
 	in->stick0 = held->joystick || (!held->mouse && (in->stick[0] || (wasStick && !mouse)));
 	memcpy(in->pads, held->jaguar, sizeof(in->pads));
+	in->paddles = held->paddles;
+	memcpy(in->paddle, held->paddle, sizeof(in->paddle));
+	memcpy(in->paddleButtons, held->paddleButtons, sizeof(in->paddleButtons));
+	aim(held);
 	in->mouseX = held->mouseX, in->mouseY = held->mouseY;
 	in->left = held->left, in->right = held->right;
 	stRunFrame(&st);
@@ -277,7 +298,7 @@ static void run(const struct Held* held) {
 	}
 }
 
-static bool jaguarPads(void) { return st.model == ST_STE; }
+static bool extraPorts(void) { return st.model == ST_STE; }
 static bool turning(void) { return st.m.fdc.busy || st.m.hard.state; }
 static const uint32_t* picture(unsigned* width, unsigned* height, unsigned* stride) {
 	*width = (unsigned) st.width, *height = (unsigned) st.height, *stride = ST_WIDTH;
@@ -287,7 +308,6 @@ static const int16_t* sound(size_t* frames) {
 	*frames = (size_t) st.soundFrames;
 	return st.samples;
 }
-static bool sixty(void) { return !st.mono && st.m.sixty; }
 
 static void info(struct retro_system_av_info* info) {
 	bool const fast = sixty();
@@ -312,4 +332,4 @@ static void* ram(size_t* size) {
 static unsigned timing(void) { return sixty() ? 60 : 50; }
 
 const struct Computer atari = { "an Atari ST", &disks, &page, { "Fire", "Fire" }, look, start, itsHard, hard, ST_HARDS, stop, reset, insert, blank, drives, run, turning, picture, sound,
-	info, timing, sixty, stateSize, save, load, ram, NULL, jaguarPads };
+	info, timing, sixty, stateSize, save, load, ram, NULL, extraPorts };

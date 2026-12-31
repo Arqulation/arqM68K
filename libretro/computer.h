@@ -21,6 +21,10 @@ struct Held {
 	bool left, right;
 	bool pads[2][16];
 	uint8_t jaguar[2][4];        // the Jaguar's pads, as st/st.h has them; nothing held if they aren't in
+	bool paddles;                // or a pair of paddles in each: X's and Y's turns, and bits 0 and 1 their buttons
+	uint8_t paddle[2][2], paddleButtons[2];
+	bool gun, gunSees, gunTrigger;   // or a light gun, and where it points when it sees the picture: 65535ths across and down
+	uint16_t gunX, gunY;
 	bool mouse, joystick;        // what port 0 is told to have; neither: whichever's used
 };
 
@@ -60,7 +64,7 @@ struct Computer {
 	bool (*load)(const void* in, size_t size);
 	void* (*ram)(size_t* size);
 	void* (*kept)(size_t* size); // what it keeps when it's off; NULL if it has none
-	bool (*jaguarPads)(void);    // whether it has ports for them; NULL for no
+	bool (*extraPorts)(void);    // whether it has the STE's, for the Jaguar's pads, paddles or a light gun; NULL for no
 };
 
 // What a game keeps in the save folder: its path there, with this ending, and the file written whole or not at all

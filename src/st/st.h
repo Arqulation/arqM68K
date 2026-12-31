@@ -30,6 +30,12 @@ struct StInput {
 	// The Jaguar's pads in the STE's two ports, by the four rows a program asks for: bits 0 to 3 the row's
 	// (up, down, left, right; * 7 4 1; 0 8 5 2; # 9 6 3), 4 pause (the first row's) and 5 A, B, C or option
 	uint8_t pads[2][4];
+	// Or a pair of paddles in each: how far X's and Y's are turned, and bits 0 and 1 their buttons
+	bool paddles;
+	uint8_t paddle[2][2], paddleButtons[2];
+	// Or a light gun in the first: where it last saw the picture, in low resolution's dots
+	bool gun, gunTrigger;
+	uint16_t gunX, gunY;
 };
 
 // A 6850, as far as the ST wires it
