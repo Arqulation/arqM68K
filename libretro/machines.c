@@ -260,6 +260,8 @@ static const struct Machine known[] = {
 	{ 0x55589FBA, AMI_A1200, 0, 0 },
 	{ 0x555EDBBE, AMI_A500, 1, 0 },
 	{ 0x559C1BE9, AMI_A1200, 0, 0 },
+	// (Its first fade is set up while an interrupt may already be fading, which a board as fast as can be hits each time)
+	{ 0x55AE715C, AMI_A1200, 1, 0 },
 	{ 0x56556C3E, AMI_A600, 0, 0 },
 	{ 0x56C67056, AMI_A1200, 0, 0 },
 	{ 0x5763F801, AMI_A1200, 0, 0 },

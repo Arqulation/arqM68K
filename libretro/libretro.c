@@ -82,7 +82,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "1", "1" }, { "2", "2" }, { "3", "3" }, { "4", "4" }, { NULL, NULL } }, "1" },
 	{ "arq_m68k_fast", "Fast Memory", NULL,
 		"An expansion board of memory that only the processor uses, or the Amiga 3000's and 4000's own. Hard-disk games (.lha) mostly need it; floppy games "
-		"don't, and a few won't start with it. Auto: 8 MB for hard-disk games, and on those two 16 for those and 4 for the rest. Applies when a game is loaded.",
+		"don't, and a few won't start with it. Auto: 8 MB for hard-disk games but one known to stop with it, and on those two 16 for those and 4 for the rest. Applies when a game is loaded.",
 		NULL, "system", { { "auto", "Auto" }, { "0", "None" }, { "1", "1 MB" }, { "2", "2 MB" }, { "4", "4 MB" }, { "8", "8 MB" }, { "16", "16 MB (3000 and 4000 only)" }, { NULL, NULL } }, "auto" },
 	{ "arq_m68k_expansion", "Memory Expansion", NULL,
 		"The 512 KB most A500s had added, which later games need. Some early games only start without it: Auto leaves it out for "
@@ -866,7 +866,7 @@ static void chooseModel(const struct retro_game_info* game) {
 	}
 	if (needs.crc && logger) {
 		logger(RETRO_LOG_INFO, "arqM68K: a game known to need the %s%s%s\n", amiModels[needs.model].name,
-			needs.unexpanded ? " without its memory expansion" : "", needs.ntsc ? " at 60 Hz" : "");
+			needs.unexpanded ? " without a memory expansion" : "", needs.ntsc ? " at 60 Hz" : "");
 	}
 }
 
@@ -1151,7 +1151,7 @@ static bool loadGame(const struct retro_game_info* game) {
 		}
 	}
 	const char* const fast = optionValue(environ_cb, "arq_m68k_fast");
-	ami.fastSize = !fast || !strcmp(fast, "auto") ? (hard ? 8u << 20 : 0) : (uint32_t) atoi(fast) << 20;
+	ami.fastSize = !fast || !strcmp(fast, "auto") ? (hard && !needs.unexpanded ? 8u << 20 : 0) : (uint32_t) atoi(fast) << 20;
 	if (amiIsBig(&ami)) {
 		ami.fastSize = !fast || !strcmp(fast, "auto") ? (hard ? 16u << 20 : 4u << 20) : ami.fastSize;
 	} else if (ami.fastSize > BOARD_MOST) {

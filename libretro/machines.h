@@ -14,7 +14,7 @@ struct ArqDisk;
 struct Machine {
 	uint32_t crc;      // the CRC-32 of the image of one of its disks, or of its .lha archive
 	uint8_t model;     // an enum AmiModel
-	bool unexpanded;   // it only starts without the 500's memory expansion
+	bool unexpanded;   // it only runs without the 500's memory expansion, or a hard-disk game without the board of fast memory
 	bool ntsc;         // it only starts on a 60 Hz one
 };
 
