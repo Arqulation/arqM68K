@@ -256,6 +256,9 @@ static int16_t inputState(unsigned port, unsigned device, unsigned index, unsign
 	}
 	// CORETEST_TOUCH="x,y[,from,frames][;...]": a touch there for 2 frames, twice a second, or once
 	// from a frame for that many
+	if (device == RETRO_DEVICE_POINTER && index && getenv("CORETEST_TOUCH")) {
+		return 0;   // (one finger)
+	}
 	if (device == RETRO_DEVICE_POINTER && getenv("CORETEST_TOUCH")) {
 		for (const char* t = getenv("CORETEST_TOUCH"); t; t = strchr(t, ';') ? strchr(t, ';') + 1 : NULL) {
 			int x = 0, y = 0;

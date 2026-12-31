@@ -89,7 +89,10 @@ B blue, X yellow, Y green, L and R the shoulders and Start is play.
 The D-pad and the left stick are the joystick (an option gives the left stick up), A is fire and B the second button.
 The right stick or a mouse moves the mouse, with R2 and L2 its buttons. Select opens the on-screen keyboard, and the
 other buttons are keys, which the options choose. On that keyboard each stick moves over half of it and L2 and R2 type,
-or the D-pad and A; an option is for controllers without sticks, and a touch screen's keys can be touched.
+or the D-pad and A; an option is for controllers without sticks, and a touch screen's keys can be touched. Two taps on
+Shift, Ctrl, Alt or an Amiga key hold it. Keyboard Opacity says how much of the picture the keyboard hides (10% to 100%,
+half unless set), and Keyboard Position puts it at the bottom or the top; R3, or the arrow at its right corner, moves it to
+the other end. Keyboard Typing Buttons chooses between L and R and L2 and R2 for typing.
 
 ## Building
 
