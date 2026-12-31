@@ -277,7 +277,24 @@ static bool isSetting(const char* p, size_t length) {
 	}
 }
 
+static uint32_t crcOf(const uint8_t* p, size_t size) {
+	uint32_t crc = 0xFFFFFFFF;
+	for (size_t i = 0; i < size; i++) {
+		crc ^= p[i];
+		for (int bit = 0; bit < 8; bit++) {
+			crc = crc >> 1 ^ (0xEDB88320 & -(crc & 1));
+		}
+	}
+	return ~crc;
+}
+
 static void mendSettings(const uint8_t* p, size_t size, char* options) {
+	// A game that turns its sound on without having set the samples' lengths, which WHDLoad leaves at one word: three
+	// channels ask for an interrupt on each line then, more than any of these machines gets through. Its slave can skip
+	// the intro that does it
+	if (size == 9268 && crcOf(p, size) == 0xB237378A) {
+		addOption(options, "Custom1", 7, "1");
+	}
 	if (size < 0x54 || memcmp(p + 0x24, "WHDLOADS", 8) || get(p + 0x2C, 2) < 17) {
 		return;
 	}
