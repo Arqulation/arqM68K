@@ -61,8 +61,8 @@ ROM is its operating system, CD-RTOS, and here the machine answers the disc's pr
 calls, the disc, the picture and the sound. So a program runs as far as the calls it makes are answered, and one that asks
 for something that isn't stops there; `docs/ROADMAP.md` has what is and isn't. A player's own ROM as an option comes last.
 
-The pad's directions or a mouse move the pointer, A is its first button and B its second. Discs that need the Digital Video
-cartridge say so on the screen and go no further. The player's battery memory, where games save, is kept as the game's .srm.
+The pad's directions or a mouse move the pointer, A is its first button and B its second. The player has the Digital Video
+cartridge fitted, for the discs with MPEG video and sound. The player's battery memory, where games save, is kept as the game's .srm.
 
 ## Hard-disk games
 
@@ -110,6 +110,7 @@ This makes `arq_m68k_libretro.so`. `-DARQ_M68K_APP=ON` builds the app too.
 
 - `amirun` runs the machine without a screen and prints checksums (`tests/amirun.c` lists what it can do).
 - `strun` does the same with the Atari ST, and `x68run` with the X68000.
+- `cdimpeg` decodes the MPEG video and sound in a stretch of a CD-i disc's sectors to files.
 - `cdirun` runs a CD-i disc and prints the system calls its programs make; it can write the picture and the sound to
   files, hold the pad's buttons at set times, and check that a save state replays. `cdiinfo` says what a CD-i disc is.
 - `cdfortest` checks which machine a CD is taken to be for, on images made in the test.

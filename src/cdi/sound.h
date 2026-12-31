@@ -21,6 +21,12 @@ void cdiSoundStop(void);
 // The four attenuators, a byte each from the top: left to left, left to right, right to right, right to
 // left; 0 to 127 decibels down, or muted with bit 7.
 void cdiSoundAttenuation(uint32_t values);
+// The Digital Video cartridge's sound, already decoded, to be heard with the rest: pairs of left and
+// right at the output's own rate, through four attenuators of its own. How many wait to be heard.
+void cdiSoundMpeg(const int16_t* pairs, int count);
+int cdiSoundMpegWaiting(void);
+void cdiSoundMpegStop(void);
+void cdiSoundMpegAttenuation(uint32_t values);
 // A hundredth of a second of output made and kept for cdiSoundTake.
 void cdiSoundRun(void);
 // Up to so many pairs taken out, oldest first; returns how many.

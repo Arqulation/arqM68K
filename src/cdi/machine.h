@@ -18,7 +18,13 @@ struct Disc;
 // point at (CDI_STUBS) and the system's stack. A player has its banks apart, and where is its maker's
 // choice.
 enum {
-	CDI_RAM_SIZE = 0x100000,
+	CDI_BASE_SIZE = 0x100000,   // the two banks every player has
+	// The Digital Video cartridge's memory after them (where a player has it is its maker's choice): a
+	// megabyte of its own, and the MPEG video buffer, half a megabyte, which is a program's to use while
+	// no MPEG picture plays (the Green Book's IX.7)
+	CDI_CARTRIDGE_SIZE = 0x100000,
+	CDI_VIDEO_BUFFER = CDI_BASE_SIZE + CDI_CARTRIDGE_SIZE,
+	CDI_RAM_SIZE = CDI_VIDEO_BUFFER + 0x80000,
 	CDI_BANK_SIZE = 0x80000,
 	CDI_STUBS = 0x400,          // 256 words, an RTE each: vector n points at the nth
 	CDI_TICK = 150000,          // the processor's clocks between the system clock's ticks, 100 a second

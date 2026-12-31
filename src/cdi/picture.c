@@ -8,7 +8,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-// Not made yet: the high resolution of the extended case with its QHY coding, and external video.
+// Not made yet: the high resolution of the extended case with its QHY coding.
 
 // The coding methods (Figure V.48) and what a line's bytes are (Figure V.49)
 enum { CODING_OFF = 0, CODING_CLUT8 = 1, CODING_RGB555 = 1, CODING_CLUT7 = 3, CODING_CLUT7_DUAL = 4, CODING_DYUV = 5, CODING_CLUT4 = 11 };
@@ -32,6 +32,7 @@ static struct {
 	uint8_t contribution[2];     // ICF, 0 to 63
 	uint8_t backdrop;
 	bool twoMattes;              // NM: the matte registers are two sets of four, one for each flag
+	bool external;               // EV: external video is behind the planes, in the backdrop's place
 	uint32_t matte[MATTE_REGISTERS];
 	uint8_t hold[2];             // the pixel hold factor, 0 when the mosaic is off
 } picture;
@@ -77,6 +78,7 @@ void cdiPictureInstruction(int path, uint32_t instruction) {
 		case 0xc0:
 			picture.clutSelect = parameter >> 22 & 1;
 			picture.twoMattes = parameter >> 19 & 1;
+			picture.external = parameter >> 18 & 1;
 			picture.coding[1] = (parameter >> 8) & 15;
 			picture.coding[0] = parameter & 15;
 			return;
@@ -241,12 +243,12 @@ static void matteStep(int x, int* next, bool* flags, int* factors) {
 		}
 		if ((int) (command & 0x3ff) != x) continue;
 		next[set]++;
-		if (operation & 8) flags[picture.twoMattes ? set : command >> 16 & 1] = operation & 1;
+		if (operation & 8) flags[picture.twoMattes ? set : (int) (command >> 16 & 1)] = operation & 1;
 		if (operation & 4) factors[operation >> 1 & 1] = command >> 10 & 63;
 	}
 }
 
-void cdiPictureLine(uint32_t* pixels) {
+void cdiPictureLine(uint32_t* pixels, const uint32_t* external) {
 	static uint32_t lines[2][CDI_PICTURE_WIDTH];
 	bool rgb = picture.coding[1] == CODING_RGB555, off[2] = { false, false }, flags[2] = { false, false };
 	int next[2] = { 0, 0 }, factors[2] = { picture.contribution[0], picture.contribution[1] };
@@ -267,9 +269,11 @@ void cdiPictureLine(uint32_t* pixels) {
 	int level = picture.backdrop & 8 ? 235 : 125;
 	uint32_t backdrop = (uint32_t) (picture.backdrop & 4 ? level : 16) << 16 | (uint32_t) (picture.backdrop & 2 ? level : 16) << 8 | (uint32_t) (picture.backdrop & 1 ? level : 16);
 	int front = picture.order & 1, back = !front;
+	if (!picture.external) external = NULL;
 	for (int x = 0; x < CDI_PICTURE_WIDTH; x++) {
 		int part[3];
 		matteStep(x, next, flags, factors);
+		if (external) backdrop = external[x];
 		bool clearA = off[front] || transparent(front, lines[front][x], flags), clearB = off[back] || transparent(back, lines[back][x], flags);
 		for (int n = 0; n < 3; n++) {
 			int shift = 16 - n * 8;
@@ -305,6 +309,7 @@ void cdiPictureStateLoad(const uint8_t* in) {
 		picture.contribution[path] &= 63;
 	}
 	picture.twoMattes = *(const uint8_t*) &picture.twoMattes != 0;
+	picture.external = *(const uint8_t*) &picture.external != 0;
 	picture.clutSelect = *(const uint8_t*) &picture.clutSelect != 0;
 	picture.noMix = *(const uint8_t*) &picture.noMix != 0;
 	picture.order &= 7;

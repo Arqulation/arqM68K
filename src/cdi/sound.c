@@ -14,6 +14,7 @@ enum {
 	GROUPS = 18, GROUP = 128,
 	WAITING = 1 << 15,          // decoded pairs that can wait: about six sectors of the slowest kind
 	KEPT = 1 << 14,             // output pairs kept for cdiSoundTake
+	MPEG_WAITING = 1 << 13,
 };
 
 static struct {
@@ -25,6 +26,9 @@ static struct {
 	int32_t gain[4];            // the attenuators, 1 as 1 << 14
 	int16_t kept[KEPT][2];
 	uint32_t keptFirst, keptCount;
+	int16_t mpeg[MPEG_WAITING][2];   // the cartridge's sound, waiting to be heard
+	uint32_t mpegFirst, mpegCount;
+	int32_t mpegGain[4];
 } sound;
 
 // An attenuator's gain: a decibel down is 10 to the power -1/20, 0.891250938, here as a fraction of 1 << 30.
@@ -39,8 +43,29 @@ void cdiSoundAttenuation(uint32_t values) {
 	for (int n = 0; n < 4; n++) sound.gain[n] = gainOf(values >> (24 - n * 8) & 0xff);
 }
 
+void cdiSoundMpegAttenuation(uint32_t values) {
+	for (int n = 0; n < 4; n++) sound.mpegGain[n] = gainOf(values >> (24 - n * 8) & 0xff);
+}
+
+void cdiSoundMpeg(const int16_t* pairs, int count) {
+	for (int n = 0; n < count && sound.mpegCount < MPEG_WAITING; n++) {
+		uint32_t const place = (sound.mpegFirst + sound.mpegCount++) % MPEG_WAITING;
+		sound.mpeg[place][0] = pairs[n * 2];
+		sound.mpeg[place][1] = pairs[n * 2 + 1];
+	}
+}
+
+int cdiSoundMpegWaiting(void) {
+	return (int) sound.mpegCount;
+}
+
+void cdiSoundMpegStop(void) {
+	sound.mpegCount = 0;
+}
+
 void cdiSoundPower(void) {
 	memset(&sound, 0, sizeof(sound));
+	cdiSoundMpegAttenuation(0x80ff80ff);   // muted, until a program says otherwise
 	cdiSoundAttenuation(0x00800080);   // straight through, until a program says otherwise
 }
 
@@ -117,6 +142,13 @@ void cdiSoundRun(void) {
 		for (int c = 0; c < 2; c++) in[c] = sound.last[c] + (sound.next[c] - sound.last[c]) * (int32_t) sound.phase / CDI_SOUND_RATE;
 		out[0] = (in[0] * sound.gain[0] + in[1] * sound.gain[3]) >> 14;
 		out[1] = (in[1] * sound.gain[2] + in[0] * sound.gain[1]) >> 14;
+		if (sound.mpegCount) {
+			int32_t const left = sound.mpeg[sound.mpegFirst][0], right = sound.mpeg[sound.mpegFirst][1];
+			out[0] += (left * sound.mpegGain[0] + right * sound.mpegGain[3]) >> 14;
+			out[1] += (right * sound.mpegGain[2] + left * sound.mpegGain[1]) >> 14;
+			sound.mpegFirst = (sound.mpegFirst + 1) % MPEG_WAITING;
+			sound.mpegCount--;
+		}
 		if (sound.keptCount == KEPT) {
 			sound.keptFirst = (sound.keptFirst + 1) % KEPT;
 			sound.keptCount--;
@@ -146,5 +178,7 @@ void cdiSoundStateLoad(const uint8_t* in) {
 	sound.keptFirst %= KEPT;
 	if (sound.waitingCount > WAITING) sound.waitingCount = WAITING;
 	if (sound.keptCount > KEPT) sound.keptCount = KEPT;
+	sound.mpegFirst %= MPEG_WAITING;
+	if (sound.mpegCount > MPEG_WAITING) sound.mpegCount = MPEG_WAITING;
 	sound.phase %= CDI_SOUND_RATE;
 }

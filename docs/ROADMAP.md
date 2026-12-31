@@ -131,7 +131,13 @@ library routines, or is a guess that the comments name. A player's ROM, with the
 - [x] The pointer, from the pad or a mouse. Left: the second player, a keyboard
 - [x] Save states, checked when loaded
 - [x] The battery RAM as the Green Book lays it out, its files made, written and deleted, kept as the game's .srm
-- [ ] The Digital Video cartridge: MPEG video and sound
+- [x] The Digital Video cartridge, always fitted: its megabyte of memory and its video buffer as memory, the Full
+  Motion Manager's calls with their numbers read from a program's library, plays from the disc into the two decoders,
+  their events as signals, and the MPEG picture behind the planes. MPEG video is written from ITU-T H.262, whose annex
+  D.9 names what differs in ISO/IEC 11172-2, with its code tables made from that text (`tools/mpegtables.py`). Layer II
+  sound and the packs and packets are written without ISO/IEC 11172, which isn't among the manuals here. Left: the
+  cartridge as an option, plays from memory, still pictures, speeds other than normal, loops, layer I, sound at other
+  than 44100 samples a second, MV_Status and MA_Status, and the calls no program here has made
 - [ ] Discs of more than one, in the frontend's disk control
 - [ ] A player's own ROM as an option, on the chips it drives: the MCD212, the CDIC, the SLAVE, the SCC68070's own parts
 

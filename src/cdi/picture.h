@@ -21,8 +21,10 @@ void cdiPictureInstruction(int path, uint32_t instruction);
 // A plane with no display control program: nothing of it is shown.
 void cdiPictureOff(int path);
 // The next line made from where each plane's display line pointer stands, as 0x00RRGGBB with black at 0
-// and nominal white at 255.
-void cdiPictureLine(uint32_t* pixels);
+// and nominal white at 255. external, when there is any, is the line of the external video (the Digital
+// Video cartridge's picture), as red, green and blue with black at 16 and white at 235: it is seen where
+// the backdrop would be, when the display control program has enabled it.
+void cdiPictureLine(uint32_t* pixels, const uint32_t* external);
 // The picture's part of a save state.
 size_t cdiPictureStateSize(void);
 void cdiPictureStateSave(uint8_t* out);

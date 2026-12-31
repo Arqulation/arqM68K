@@ -33,7 +33,7 @@ find_package(Threads REQUIRED)
 add_library(arq_m68k STATIC src/ami/ami.c src/ami/chips.c src/ami/keyboard.c src/ami/ide.c src/ami/scsi.c src/ami/akiko.c src/ami/cdtv.c src/ami/cd.c src/ami/hard.c src/ami/whdload.c src/ami/cpu.c src/ami/cpu20.c src/ami/cpu30.c
 	src/st/st.c src/st/video.c src/st/keyboard.c src/st/start.c src/st/blitter.c src/st/msa.c src/st/hard.c src/st/cpu.c src/hard.c src/cdfor.c
 	src/x68k/x68k.c src/x68k/video.c src/x68k/dma.c src/x68k/disk.c src/x68k/sasi.c src/x68k/cpu.c
-	src/cdi/label.c src/cdi/files.c src/cdi/module.c src/cdi/machine.c src/cdi/picture.c src/cdi/rtos.c src/cdi/sound.c)
+	src/cdi/label.c src/cdi/files.c src/cdi/module.c src/cdi/machine.c src/cdi/picture.c src/cdi/rtos.c src/cdi/sound.c src/cdi/mpegvideo.c src/cdi/mpegsound.c)
 target_include_directories(arq_m68k PUBLIC src)
 target_link_libraries(arq_m68k PUBLIC arqulators-m68k arqulators-m68020 arqulators-cia arqulators-mc68901 arqulators-ay8910 arqulators-opm arqulators-msm6242 arqulators-rp5c01 arqulators-floppy arqulators-disc arqulators-lha arqulators-common Threads::Threads)
 target_compile_options(arq_m68k PRIVATE -O3 -falign-functions=64)
@@ -59,6 +59,9 @@ target_link_libraries(cdirun arq_m68k ZLIB::ZLIB)
 
 add_executable(cdiinfo tests/cdiinfo.c)
 target_link_libraries(cdiinfo arq_m68k ZLIB::ZLIB)
+
+add_executable(cdimpeg tests/cdimpeg.c)
+target_link_libraries(cdimpeg arq_m68k ZLIB::ZLIB)
 
 # The machine's own parts on programs made in the test
 enable_testing()

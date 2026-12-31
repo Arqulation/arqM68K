@@ -11,6 +11,8 @@
 #include "cdi/files.h"
 #include "disc.h"
 #include "cdi/module.h"
+#include "cdi/mpegsound.h"
+#include "cdi/mpegvideo.h"
 #include "cdi/picture.h"
 #include "cdi/sound.h"
 
@@ -58,6 +60,7 @@ enum { MAX_SENDS = 64 };
 enum { NVR_SIZE = 8192, NVR_NAME = 28 };
 enum { MAX_PATHS = 32, PATH_NONE = 0, PATH_TERMINAL, PATH_NVR, PATH_DISC, PATH_DEVICE, PATH_NVR_DIRECTORY };
 enum { MAX_SOUNDMAPS = 32, SOUND_GROUP = 128, SOUNDMAP_DESCRIPTOR = 48 };
+enum { MAX_MOVIE_MAPS = 8, MOVIE_DESCRIPTOR = 64 };
 enum { MAX_TABLES = 32, FCT_MOST = 1024, LCT_LINES = 1024, LCT_COLUMNS = 8, DCP_NOP = 0x10000000 };
 enum { MAX_LINE_LINKS = 64 };
 struct Sounding {
@@ -149,6 +152,17 @@ static struct Rtos {
 		uint32_t color, blinkFields;   // the fields gone by since the blinking was set
 		uint16_t pattern[16];
 	} cursor;
+	// The Digital Video cartridge's two decoders, as the Full Motion Manager's calls leave them
+	struct Movie {
+		uint32_t descriptor[MAX_MOVIE_MAPS];   // where each map's descriptor is, 0 for none
+		bool playing, paused, shown;
+		uint16_t events;                         // the events a signal is asked for (MV_Trigger, MA_Trigger)
+		uint8_t owner;                           // the process that started the play, as its place among them
+		uint32_t due;                            // toward the next picture: a thousandth of a picture a field's part
+		bool started, starved, ending;           // sound decoded since the play began; none left to decode; the last picture is up
+		uint16_t map;                            // the map being played
+		uint32_t list, status;                   // the play control list or the map in memory, and the ASY block
+	} movie[2];
 	struct Sounding sounding, soundNext;
 	int64_t soundAt;
 	struct { uint32_t routine, storage; } services[256];   // F$SSvc's: a program's own routines for calls
@@ -247,11 +261,19 @@ static uint32_t freeIn(uint32_t low, uint32_t high) {
 
 static uint32_t allocate(uint32_t size, uint32_t color) {
 	if (color == 0x80) return allocateIn(size, CDI_SYSTEM_STACK, CDI_BANK_SIZE);
-	if (color == 0x81) return allocateIn(size, CDI_BANK_SIZE, CDI_RAM_SIZE);
+	if (color == 0x81) return allocateIn(size, CDI_BANK_SIZE, CDI_BASE_SIZE);
+	// The cartridge's MPEG video buffer is color $90 (the Green Book's IX.7.4), less the 32 KiB of it a
+	// program doesn't get (IX.7.2). Guess: color 1, which one program asks most of a megabyte by and then
+	// half a megabyte of $90 beside it, is the cartridge's own megabyte
+	if (color == 0x90) return allocateIn(size, CDI_VIDEO_BUFFER, CDI_RAM_SIZE - 0x8000);
+	if (color == 1) return allocateIn(size, CDI_BASE_SIZE, CDI_VIDEO_BUFFER);
 	if (color) return 0;
-	bool second = freeIn(CDI_BANK_SIZE, CDI_RAM_SIZE) >= freeIn(CDI_SYSTEM_STACK, CDI_BANK_SIZE);
-	uint32_t at = second ? allocateIn(size, CDI_BANK_SIZE, CDI_RAM_SIZE) : allocateIn(size, CDI_SYSTEM_STACK, CDI_BANK_SIZE);
-	if (!at) at = second ? allocateIn(size, CDI_SYSTEM_STACK, CDI_BANK_SIZE) : allocateIn(size, CDI_BANK_SIZE, CDI_RAM_SIZE);
+	// Any memory: the cartridge's megabyte first, being the highest (which leaves the two banks to the planes)
+	uint32_t const extra = allocateIn(size, CDI_BASE_SIZE, CDI_VIDEO_BUFFER);
+	if (extra) return extra;
+	bool second = freeIn(CDI_BANK_SIZE, CDI_BASE_SIZE) >= freeIn(CDI_SYSTEM_STACK, CDI_BANK_SIZE);
+	uint32_t at = second ? allocateIn(size, CDI_BANK_SIZE, CDI_BASE_SIZE) : allocateIn(size, CDI_SYSTEM_STACK, CDI_BANK_SIZE);
+	if (!at) at = second ? allocateIn(size, CDI_SYSTEM_STACK, CDI_BANK_SIZE) : allocateIn(size, CDI_BANK_SIZE, CDI_BASE_SIZE);
 	return at;
 }
 
@@ -540,7 +562,7 @@ static int f_srqmem(bool colored) {
 		// The largest free block of the kind asked for, which is in one bank or the other
 		size = 0;
 		for (int bank = 0; bank < 2; bank++) {
-			uint32_t const low = bank ? CDI_BANK_SIZE : CDI_SYSTEM_STACK, high = bank ? CDI_RAM_SIZE : CDI_BANK_SIZE;
+			uint32_t const low = bank ? CDI_BANK_SIZE : CDI_SYSTEM_STACK, high = bank ? CDI_BASE_SIZE : CDI_BANK_SIZE;
 			if (color == (bank ? 0x80u : 0x81u)) continue;
 			for (int n = 0; n < os.freeCount; n++) {
 				uint32_t const start = os.freeMemory[n].start > low ? os.freeMemory[n].start : low, end = os.freeMemory[n].end < high ? os.freeMemory[n].end : high;
@@ -585,7 +607,7 @@ static int f_gblkmp(void) {
 	if (room >= 4) cdiWrite32(at, 0);
 	cdiSetReg(D0, BLOCK);
 	cdiSetReg(D1, count);
-	cdiSetReg(D2, CDI_RAM_SIZE);
+	cdiSetReg(D2, CDI_BASE_SIZE);
 	cdiSetReg(D3, free);
 	return 0;
 }
@@ -619,7 +641,11 @@ static const char csd[] =
 	"6:/cdplayer:SK#3:ND#1:DV#0:\r"
 	"7:/audioset:\r"
 	"8:/monitor:LI=\"525\":DV#0:\r"
-	"9:/pipe:\r";
+	"9:/pipe:\r"
+	// The Digital Video cartridge's two decoders (the Green Book's IX.4.6.4 and IX.5.6.4): a megabyte of
+	// video buffer, which is 8 megabits. Their names are the system's to choose too
+	"90:/mv:SZ#8:SD#0:DV#0:SP#1:RV=\"CTP1\":\r"
+	"91:/ma:SD#0:DV#0:\r";
 
 // Paths. The first three are the terminal a program starts with, which a player doesn't have: what is
 // written to it goes to the log, and there is nothing to read. A path to a disc file reads its data
@@ -834,7 +860,7 @@ static int i_open(void) {
 		char whole[160];
 		if (!onDisc(path, 0, whole, sizeof(whole)) || !cdiFindFile(disc, &os.label, whole, &os.paths[n].disc)) return E_PNNF;
 		os.paths[n].kind = PATH_DISC;
-	} else if (startsWith(path, "/ap") || startsWith(path, "/vid") || startsWith(path, "/ptr")) {
+	} else if (startsWith(path, "/ap") || startsWith(path, "/vid") || startsWith(path, "/ptr") || startsWith(path, "/mv") || startsWith(path, "/ma")) {
 		// A device of the configuration's: the path is given, and what is asked of it isn't answered yet.
 		os.paths[n].kind = PATH_DEVICE;
 	} else {
@@ -884,6 +910,10 @@ static void playSignal(uint32_t signal) {
 	if (signal && alive(os.play.owner)) systemSend(os.play.owner, signal);
 }
 
+enum { MPEG_SOUND_CODING = 0x7f };
+static bool movieTakes(uint32_t pcl);
+static void movieDrain(void);
+
 static void playSector(void) {
 	uint8_t raw[2352 + 96];
 	uint32_t pcb = os.play.pcb;
@@ -909,7 +939,11 @@ static void playSector(void) {
 	// Where it goes: sound of a channel for the audio processor to the decoder, unless a soundmap is being
 	// played, which is heard in its place (SM_Out); the rest by its kind's list
 	uint32_t list = 0, size = 2048, signal = 0;
-	if (submode & SM_AUDIO) {
+	if (submode & SM_AUDIO && submode & SM_FORM2 && raw[SUBHEADER_CODING] == MPEG_SOUND_CODING) {
+		// An MPEG sound sector (the Green Book's IX.5.2.4.2): all of a Form 2 sector, for the channel's list
+		size = 2324;
+		list = channel < 16 ? cdiRead32(pcb + PCB_Audio) : 0;
+	} else if (submode & SM_AUDIO) {
 		size = 2304;
 		if (channel < 16 && (cdiRead16(pcb + PCB_AChan) >> channel & 1)) {
 			if (!soundmapPlaying()) cdiSoundSector(raw + SECTOR_AT, raw[SUBHEADER_CODING]);
@@ -938,9 +972,10 @@ static void playSector(void) {
 			os.play.active = false;
 			cdiWrite16(pcb + PCB_Stat, cdiRead16(pcb + PCB_Stat) | 0x8000 | PLAY_DONE);
 			if (logLine) {
-				char line[120];
-				snprintf(line, sizeof(line), "a play overran its buffer and is ended: sector %u, channel %u, submode %02x, list %06x, at tick %llu",
-					(unsigned) os.play.sector - 1, (unsigned) channel, (unsigned) submode, (unsigned) pcl, (unsigned long long) os.ticks);
+				char line[200];
+				snprintf(line, sizeof(line), "a play overran its buffer and is ended: sector %u, channel %u, submode %02x, coding %02x, list %06x (control %02x, buffer %06x, room %u, has %u, next %06x), at tick %llu",
+					(unsigned) os.play.sector - 1, (unsigned) channel, (unsigned) submode, (unsigned) raw[SUBHEADER_CODING], (unsigned) pcl, (unsigned) cdiRead8(pcl + PCL_Ctrl),
+					(unsigned) cdiRead32(pcl + PCL_Buf), (unsigned) cdiRead32(pcl + PCL_BufSz), (unsigned) cdiRead32(pcl + PCL_Cnt), (unsigned) cdiRead32(pcl + PCL_Nxt), (unsigned long long) os.ticks);
 				logLine(line);
 			}
 			playSignal(cdiRead16(pcb + PCB_Sig));
@@ -957,7 +992,9 @@ static void playSector(void) {
 			if (count / size >= cdiRead32(pcl + PCL_BufSz)) {
 				cdiWrite8(pcl + PCL_Ctrl, cdiRead8(pcl + PCL_Ctrl) | 1);
 				cdiWrite32(list + channel * 4, cdiRead32(pcl + PCL_Nxt));
-				playSignal(cdiRead16(pcl + PCL_Sig));
+				// A buffer an MPEG decoder empties has its signal sent when it is emptied
+				if (!movieTakes(pcl)) playSignal(cdiRead16(pcl + PCL_Sig));
+				movieDrain();
 			}
 		}
 	}
@@ -1131,11 +1168,326 @@ static uint32_t soundmapDescriptor(uint32_t id) {
 
 // The status codes every file manager answers, as OS-9's library numbers them: a file's size (2), the
 // place in it (5) and whether that is its end (6). The others aren't answered yet.
+// The Full Motion Manager (the Green Book's IX.8.2): the Digital Video cartridge's video and sound
+// decoders, each a device with maps a program makes, plays and closes. Every call has a code of its own
+// in d1. The Green Book gives no numbers: they are read from a program's library routines, each of which
+// loads the registers the Green Book gives its call. Those seen (the video's $100, $101, $103, $107, $10C,
+// $10E to $114, $130, $131; the sound's $11E to $120, $124 to $126, $138) are in the Green Book's
+// alphabetical order with MV_Next, MV_SLink, MA_Pause and MA_SLink left out, and the ones between them
+// are taken to follow it too. Where the four left out are isn't known.
+enum {
+	MV_Abort = 0x100, MV_BColor, MV_ChSpeed, MV_Close, MV_Conceal, MV_Continue, MV_Freeze, MV_Hide, MV_ImgSize, MV_Jump, MV_Loop,
+	MV_Off, MV_Org, MV_Pause, MV_Play, MV_Pos, MV_Release, MV_SelStrm, MV_Show, MV_Trigger, MV_Window,
+	MA_Abort = 0x11e, MA_Close, MA_Cntrl, MA_Continue, MA_Jump, MA_Loop, MA_Play, MA_Release, MA_Trigger,
+	MV_Create = 0x130, MV_Info, MV_Status, MA_Create = 0x138, MA_Info, MA_Status,
+};
+enum { MOVIE_VIDEO, MOVIE_SOUND };
+// The descriptors' fields the two kinds share (Figures IX.8.6 and IX.8.15), the video's, and the sound's
+enum { MD_Id = 0, MD_Type = 2, MD_Stream = 4, MD_ImgSz = 18, MD_DecWin = 22, MD_DecOff = 26, MD_ScrOrg = 30, MD_ScrOff = 34, MD_BCol = 38, MD_PicRt = 52, MD_At_LL = 18 };
+enum { ASY_Stat = 0, ASY_Sig = 2 };
+
+static struct Process* movieOwner(const struct Movie* m);
+static uint32_t movieMap(int kind, uint32_t id) {
+	return id >= 1 && id <= MAX_MOVIE_MAPS ? os.movie[kind].descriptor[id - 1] : 0;
+}
+
+// What gives something back: a map made (its number in d0), where its descriptor is, the play's state
+static int movieGet(uint32_t code) {
+	int const kind = code >= MA_Create ? MOVIE_SOUND : MOVIE_VIDEO;
+	struct Movie* const m = &os.movie[kind];
+	uint32_t const d2 = cdiReg(D2) & 0xffff;
+	switch (code) {
+	case MV_Create:
+	case MA_Create: {
+		int id = 0;
+		while (id < MAX_MOVIE_MAPS && m->descriptor[id]) id++;
+		if (id == MAX_MOVIE_MAPS) return E_MemFul;
+		uint32_t const at = allocate(MOVIE_DESCRIPTOR, 0);
+		if (!at) return E_MemFul;
+		m->descriptor[id] = at;
+		cdiWrite16(at + MD_Id, (uint32_t) id + 1);
+		cdiWrite16(at + MD_Type, d2);
+		// The attenuators begin with no attenuation straight across, none of it across, and all muted
+		if (kind == MOVIE_SOUND) cdiWrite32(at + MD_At_LL, 0x80ff80ff);
+		cdiSetReg(D0, (cdiReg(D0) & 0xffff0000) | (uint32_t) (id + 1));
+		return 0;
+	}
+	case MV_Info:
+	case MA_Info:
+		if (!movieMap(kind, d2)) return -1;   // E$UnID, whose number no manual here gives
+		cdiSetReg(A0, movieMap(kind, d2));
+		return 0;
+	}
+	return -1;
+}
+
+static int movieSet(uint32_t code) {
+	int const kind = code >= MA_Abort ? MOVIE_SOUND : MOVIE_VIDEO;
+	struct Movie* const m = &os.movie[kind];
+	uint32_t const d2 = cdiReg(D2) & 0xffff, map = movieMap(kind, d2);
+	switch (code) {
+	case MV_Close:
+	case MA_Close:
+		if (!map) return -1;
+		release(map, MOVIE_DESCRIPTOR);
+		m->descriptor[d2 - 1] = 0;
+		return 0;
+	case MV_BColor:
+		if (!map) return -1;
+		cdiWrite32(map + MD_BCol, cdiReg(D3));
+		return 0;
+	case MV_Pos:
+		if (!map) return -1;
+		cdiWrite32(map + MD_ScrOff, cdiReg(D3));
+		return 0;
+	case MV_Org:
+		if (!map) return -1;
+		cdiWrite32(map + MD_ScrOrg, cdiReg(D3));
+		return 0;
+	case MV_Window:
+		if (!map) return -1;
+		cdiWrite32(map + MD_DecOff, cdiReg(D3));
+		cdiWrite32(map + MD_DecWin, cdiReg(D4));
+		return 0;
+	case MV_Trigger:
+	case MA_Trigger:
+		m->events = (uint16_t) cdiReg(D3);
+		return 0;
+	case MV_SelStrm:
+		if (!map) return -1;
+		cdiWrite16(map + MD_Stream, cdiReg(D3) & 0xff);
+		cdiWrite32(map + MD_ImgSz, cdiReg(D4));
+		cdiWrite8(map + MD_PicRt, cdiReg(D5) & 0xff);
+		return 0;
+	case MA_Cntrl:
+		if (!map) return -1;
+		cdiWrite32(map + MD_At_LL, cdiReg(D3));
+		cdiWrite16(map + MD_Stream, cdiReg(D4) & 0xffff);
+		if (m->playing && m->map == d2) cdiSoundMpegAttenuation(cdiReg(D3));
+		return 0;
+	case MV_Show:
+	case MV_Hide:
+	case MV_Off:
+		m->shown = code == MV_Show;
+		return 0;
+	case MV_Play:
+	case MA_Play:
+		if (!map) return -1;
+		if (m->playing) return E_DevBsy;
+		m->playing = true;
+		m->paused = false;
+		m->map = (uint16_t) d2;
+		m->list = cdiReg(A1);
+		m->status = cdiReg(A4);
+		m->owner = (uint8_t) (os.current - os.processes);
+		m->due = 0;
+		m->started = m->starved = m->ending = false;
+		if (kind == MOVIE_SOUND) {
+			cdiMpegSoundFlush();
+			cdiSoundMpegAttenuation(cdiRead32(map + MD_At_LL));
+		}
+		// A play begins with the decoder empty, and the picture it showed still there
+		if (kind == MOVIE_VIDEO) cdiMpegVideoFlush();
+		return 0;
+	case MV_Pause:
+		m->paused = true;
+		return 0;
+	case MV_Continue:
+	case MA_Continue:
+		m->paused = false;
+		return 0;
+	case MV_Abort:
+	case MA_Abort:
+		if (!m->playing) return E_Abort;
+		m->playing = false;
+		if (kind == MOVIE_SOUND) cdiSoundMpegStop();
+		// The play's signal is sent, and then the error E$Abort is in its place, with the play marked done
+		// (IX.8.2.3.3.4), as the disc's own abort leaves a play
+		if (m->status) {
+			uint32_t const signal = cdiRead16(m->status + ASY_Sig);
+			if (signal && movieOwner(m) && alive(movieOwner(m))) systemSend(movieOwner(m), signal);
+			cdiWrite16(m->status + ASY_Sig, E_Abort);
+			cdiWrite16(m->status + ASY_Stat, cdiRead16(m->status + ASY_Stat) | 1);
+		}
+		return 0;
+	case MV_Release:
+	case MA_Release:
+		m->playing = false;
+		return 0;
+	}
+	return -1;
+}
+
+// The process a play's signals go to
+static struct Process* movieOwner(const struct Movie* m) {
+	return m->owner < MAX_PROCESSES ? &os.processes[m->owner] : NULL;
+}
+
+// Whether a play control list's buffers are an MPEG decoder's to empty
+static bool movieTakes(uint32_t pcl) {
+	for (int kind = 0; kind < 2; kind++) {
+		const struct Movie* const m = &os.movie[kind];
+		if (!m->playing || !(cdiRead16(movieMap(kind, m->map) + MD_Type) & 1)) continue;
+		// Anywhere in the play's chain of lists
+		uint32_t at = m->list;
+		for (int n = 0; n < 64 && at; n++) {
+			if (at == pcl) return true;
+			at = cdiRead32(at + PCL_Nxt);
+			if (at == m->list) break;
+		}
+	}
+	return false;
+}
+
+// A sector of an ISO 11172 stream: a pack, and in it packets, each with a stream's number, its length,
+// and a header of stuffing, buffer sizes and time stamps before its data. The video's data goes to the
+// video decoder when the packet is the selected stream's. (The system layer's syntax is ISO/IEC
+// 11172-1's, which isn't among the manuals here: it is written as it is widely known.)
+static void moviePack(int kind, const uint8_t* data, uint32_t size, uint32_t stream) {
+	if (size < 12 || data[0] || data[1] || data[2] != 1 || data[3] != 0xba) return;
+	for (uint32_t at = 12; at + 6 <= size;) {
+		if (data[at] || data[at + 1] || data[at + 2] != 1) break;
+		uint32_t const id = data[at + 3], end = at + 6 + ((uint32_t) data[at + 4] << 8 | data[at + 5]);
+		uint32_t from = at + 6;
+		if (end > size) break;
+		if (id >= 0xc0 && id <= 0xef) {
+			while (from < end && data[from] == 0xff) from++;
+			if (from < end && data[from] >> 6 == 1) from += 2;
+			if (from < end && data[from] >> 4 == 2) from += 5;
+			else if (from < end && data[from] >> 4 == 3) from += 10;
+			else from++;
+			if (from > end) from = end;
+			if (kind == MOVIE_VIDEO && id == 0xe0 + (stream & 15)) cdiMpegVideoData(data + from, end - from);
+			if (kind == MOVIE_SOUND && id == 0xc0 + (stream & 31)) cdiMpegSoundData(data + from, end - from);
+		}
+		at = end;
+	}
+}
+
+// The decoders take what the disc has put in their plays' buffers: a full buffer's sectors go to the
+// decoder, its signal is sent, and the play goes on to the list after it. Guesses: an emptied list
+// is left with nothing counted and not full, for the disc to fill again; and a buffer waits, full, while
+// the decoder has no room for it.
+static void movieDrain(void) {
+	for (int kind = 0; kind < 2; kind++) {
+		struct Movie* const m = &os.movie[kind];
+		uint32_t const map = movieMap(kind, m->map);
+		if (!m->playing || !map || !(cdiRead16(map + MD_Type) & 1)) continue;
+		for (int n = 0; n < 16 && m->list && cdiRead8(m->list + PCL_Ctrl) & 1; n++) {
+			uint32_t const buffer = cdiRead32(m->list + PCL_Buf), count = cdiRead32(m->list + PCL_Cnt);
+			if (kind == MOVIE_VIDEO && cdiMpegVideoWaiting() + count > 0x58000) break;
+			if (buffer < CDI_RAM_SIZE && count <= CDI_RAM_SIZE - buffer) {
+				for (uint32_t at = 0; at + 2324 <= count; at += 2324) moviePack(kind, cdiRam + buffer + at, 2324, cdiRead16(map + MD_Stream));
+			}
+			cdiWrite32(m->list + PCL_Cnt, 0);
+			cdiWrite8(m->list + PCL_Ctrl, cdiRead8(m->list + PCL_Ctrl) & ~1u);
+			uint32_t const signal = cdiRead16(m->list + PCL_Sig);
+			if (signal && movieOwner(m) && alive(movieOwner(m))) systemSend(movieOwner(m), signal);
+			m->list = cdiRead32(m->list + PCL_Nxt);
+		}
+	}
+}
+
+// What has happened in a play, told to its program: the bits in its asynchronous status block (Figure
+// IX.8.10), and a signal when any of them is one it asked for (MV_Trigger): the five bits it chose, over
+// the events' own bits.
+enum { EVENT_PICTURE = 2, EVENT_GROUP = 4, EVENT_SEQUENCE = 8, EVENT_LAST = 16, EVENT_END = 128, EVENT_UNDERFLOW = 256, EVENT_NEW = 512 };
+// The sound's (Figure IX.8.14): no data left to decode, and decoding begun
+enum { SOUND_EVENT_UNDERFLOW = 8, SOUND_EVENT_DECODING = 16 };
+static void movieEvents(struct Movie* m, uint32_t events) {
+	if (m->status) cdiWrite16(m->status + ASY_Stat, (cdiRead16(m->status + ASY_Stat) & 0x8001) | events);
+	uint32_t const asked = events & m->events & 0x7fe;
+	if (asked && m->events >> 11 && movieOwner(m) && alive(movieOwner(m))) systemSend(movieOwner(m), (m->events & 0xf800u) | asked);
+}
+
+// A field has gone by: the video decoder shows its next picture when one is due by the stream's picture
+// rate, and says what came with it.
+static void movieField(void) {
+	movieDrain();
+	struct Movie* const m = &os.movie[MOVIE_VIDEO];
+	if (!m->playing || m->paused) return;
+	int const rate = cdiMpegVideoRate();
+	m->due += rate ? (uint32_t) rate : 30000;
+	if (m->due < CDI_FIELDS_A_SECOND * 1000) return;
+	m->due -= CDI_FIELDS_A_SECOND * 1000;
+	int const came = cdiMpegVideoPicture();
+	uint32_t events = 0;
+	if (came & CDI_MPEG_PICTURE) events |= EVENT_PICTURE;
+	if (came & CDI_MPEG_GROUP) events |= EVENT_GROUP;
+	if (came & CDI_MPEG_SEQUENCE) events |= EVENT_SEQUENCE;
+	// The picture shown after the sequence's end is its last one. Guess: that is told with the end itself
+	if (came & CDI_MPEG_END) events |= EVENT_END | EVENT_LAST;
+	if (came & CDI_MPEG_NEW_SIZE) events |= EVENT_NEW;
+	if (events) movieEvents(m, events);
+	movieDrain();
+}
+
+// A tick has gone by: the sound decoder keeps a little decoded sound ahead of what is heard, and says
+// when it begins and when it has nothing left to decode.
+static void movieSound(void) {
+	struct Movie* const m = &os.movie[MOVIE_SOUND];
+	if (!m->playing || m->paused) return;
+	static int16_t pairs[CDI_MPEG_SOUND_FRAME * 2];
+	while (cdiSoundMpegWaiting() < CDI_MPEG_SOUND_FRAME * 2) {
+		int rate;
+		uint32_t header;
+		if (!cdiMpegSoundFrame(pairs, &rate, &header)) {
+			if (m->started && !m->starved && !cdiSoundMpegWaiting()) {
+				m->starved = true;
+				movieEvents(m, SOUND_EVENT_UNDERFLOW);
+			}
+			return;
+		}
+		cdiSoundMpeg(pairs, CDI_MPEG_SOUND_FRAME);
+		m->starved = false;
+		if (!m->started) {
+			m->started = true;
+			movieEvents(m, SOUND_EVENT_DECODING);
+		}
+	}
+}
+
+// The MPEG picture on a line of the screen (the Green Book's IX.4.4): the window of the decoded picture
+// the program chose, where it put it, on the color it gave the rest of the plane. The places and sizes
+// are the whole screen's coordinates, of which a pixel of the picture is two across and a line two down.
+// false when the decoder shows nothing.
+static bool movieLine(uint32_t* pixels, int y) {
+	const struct Movie* const m = &os.movie[MOVIE_VIDEO];
+	uint32_t const map = movieMap(MOVIE_VIDEO, m->map);
+	if (!m->shown || !map) return false;
+	uint32_t const border = cdiRead32(map + MD_BCol) & 0xffffff;
+	for (int x = 0; x < CDI_PICTURE_WIDTH; x++) pixels[x] = border;
+	const uint8_t *luma, *cb, *cr;
+	int width, height;
+	if (!cdiMpegVideoShown(&luma, &cb, &cr, &width, &height)) return true;
+	int const left = ((int16_t) cdiRead16(map + MD_ScrOff) + (int16_t) cdiRead16(map + MD_ScrOrg)) / 2;
+	int const top = ((int16_t) cdiRead16(map + MD_ScrOff + 2) + (int16_t) cdiRead16(map + MD_ScrOrg + 2)) / 2;
+	int const fromX = (int16_t) cdiRead16(map + MD_DecOff) / 2, fromY = (int16_t) cdiRead16(map + MD_DecOff + 2) / 2;
+	int across = cdiRead16(map + MD_DecWin) / 2, down = cdiRead16(map + MD_DecWin + 2) / 2;
+	// With no window given, all of the picture
+	if (!across || !down) across = width, down = height;
+	int const row = y - top + fromY;
+	if (y < top || y >= top + down || row < 0 || row >= height) return true;
+	for (int n = 0; n < across; n++) {
+		int const column = fromX + n, x = (left + n) * 2;
+		if (column < 0 || column >= width || x < 0 || x + 1 >= CDI_PICTURE_WIDTH) continue;
+		// To red, green and blue with black at 16 and white at 235, as the planes' own pixels are
+		int const l = luma[row * CDI_MPEG_WIDTH + column], u = cb[(row / 2) * (CDI_MPEG_WIDTH / 2) + column / 2] - 128, v = cr[(row / 2) * (CDI_MPEG_WIDTH / 2) + column / 2] - 128;
+		int red = l + (1371 * v) / 1000, green = l - (336 * u + 698 * v) / 1000, blue = l + (1732 * u) / 1000;
+		red = red < 0 ? 0 : red > 255 ? 255 : red;
+		green = green < 0 ? 0 : green > 255 ? 255 : green;
+		blue = blue < 0 ? 0 : blue > 255 ? 255 : blue;
+		pixels[x] = pixels[x + 1] = (uint32_t) red << 16 | (uint32_t) green << 8 | (uint32_t) blue;
+	}
+	return true;
+}
+
 static void pointerCoordinates(void);
 static int i_getstt(void) {
 	uint32_t n = cdiReg(D0) & 0xffff, code = cdiReg(D1) & 0xffff;
 	if (n >= MAX_PATHS || !os.paths[n].kind) return E_BPNum;
 	uint32_t size = os.paths[n].kind == PATH_NVR ? (nvrOf(n) ? nvrLong(nvrOf(n) + NVR_SIZE_AT) : 0) : os.paths[n].kind == PATH_DISC ? os.paths[n].disc.size : 0;
+	if (os.paths[n].kind == PATH_DEVICE && code >= MV_Create && code <= MA_Status) return movieGet(code);
 	if (os.paths[n].kind == PATH_DEVICE && code == 0x3b && (cdiReg(D2) & 0xffff) == 0) {
 		// SM_Info: where a soundmap's descriptor is. The numbers are i_setstt's guesses, further down.
 		uint32_t at = soundmapDescriptor(cdiReg(D3) & 0xffff);
@@ -1220,11 +1572,15 @@ static uint32_t* physicalLine(int t, uint32_t line) {
 }
 
 // A stretch of a line table read, written or filled with no-operations.
-enum { LCT_READ, LCT_WRITE, LCT_FILL };
+enum { LCT_READ, LCT_WRITE, LCT_FILL, PHYSICAL_FIELD = 280 };
 static int tableBlock(int what, bool physical) {
 	int t = table(cdiReg(D3), true);
 	uint32_t line = cdiReg(D4) & 0xffff, column = cdiReg(D5) & 0xffff, count = cdiReg(D6) & 0xffff, columns = cdiReg(D7) & 0xffff;
 	uint32_t at = cdiReg(A0), most = physical && !os.tables[t < 0 ? 0 : t].high ? (os.tables[t < 0 ? 0 : t].length + 1u) / 2 : os.tables[t < 0 ? 0 : t].length;
+	// A physical table has each field's lines, the second field's from line 280 on: one program writes
+	// its first line and then line 280 with the same instruction. (Guess: 280 is a field's most lines on
+	// either player.) The two fields are one table here.
+	if (physical && t >= 0 && !os.tables[t].high && line >= PHYSICAL_FIELD) line -= PHYSICAL_FIELD;
 	if (t < 0 || line >= most || count > most - line || column >= LCT_COLUMNS || columns > LCT_COLUMNS - column) return -1;
 	for (uint32_t i = 0; i < count; i++) {
 		uint32_t* row = physical ? physicalLine(t, line + i) : tableLine(t, line + i);
@@ -1468,7 +1824,8 @@ static int runField(uint32_t* pixels) {
 			}
 		}
 		if (pixels) {
-			cdiPictureLine(pixels + y * CDI_PICTURE_WIDTH);
+			static uint32_t behind[CDI_PICTURE_WIDTH];
+			cdiPictureLine(pixels + y * CDI_PICTURE_WIDTH, movieLine(behind, y) ? behind : NULL);
 			cursorLine(pixels + y * CDI_PICTURE_WIDTH, y);
 		}
 	}
@@ -1486,6 +1843,7 @@ static void eventSearch(int n, bool all);
 static void passField(void) {
 	int const made = runField(NULL);
 	os.cursor.blinkFields++;
+	movieField();
 	// The video driver's event (VII.2.3.2.4): made when the driver is, and pulsed to one at each video
 	// interrupt, for the programs that wait on it. Whether one waiter is woken or all isn't said: all are
 	for (int n = 0; n < MAX_EVENTS; n++) {
@@ -1724,6 +2082,7 @@ static int i_setstt(void) {
 	// The disc's abort asked of another path, as programs do of every one they have: not a service of theirs
 	if (code == SS_Abort) return E_UnkSvc;
 	if (os.paths[n].kind != PATH_DEVICE) return -1;
+	if (code >= MV_Abort && code <= MA_Trigger) return movieSet(code);
 	if (code == SS_SM && function == SM_Creat) {
 		// The soundmap's descriptor (VII.2.2.4.1) and its sound groups, in one piece of memory
 		uint32_t groups = cdiReg(D4) & 0xffff;
@@ -2150,6 +2509,7 @@ static void passTick(void) {
 		if (os.processes[n].state == PROCESS_SLEEPING && os.processes[n].wake && os.processes[n].wake <= os.ticks) wake(&os.processes[n]);
 	}
 	playTick();
+	movieSound();
 	soundTick();
 	cdiSoundRun();
 	for (int n = 0; n < MAX_ALARMS; n++) {
@@ -2848,6 +3208,8 @@ bool cdiRtosStart(struct Disc* d, void (*log)(const char* line)) {
 	os.fieldPart = 0;
 	cdiPicturePower();
 	cdiSoundPower();
+	cdiMpegVideoPower();
+	cdiMpegSoundPower();
 	os.switching = SWITCH_NONE;
 	memset(os.paths, 0, sizeof(os.paths));
 	nvrFormat();

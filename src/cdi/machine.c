@@ -2,6 +2,9 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cdi/machine.h"
+
+#include "cdi/mpegsound.h"
+#include "cdi/mpegvideo.h"
 #include "cdi/picture.h"
 #include "cdi/sound.h"
 
@@ -184,7 +187,7 @@ int cdiRun(uint64_t clocks) {
 static const char mark[8] = { 'a', 'r', 'q', 'C', 'D', 'I', 0, 1 };
 
 size_t cdiStateSize(void) {
-	return sizeof(mark) + sizeof(cdiRam) + sizeof(cpu.r) + sizeof(clock) + sizeof(nextTick) + cdiRtosStateSize() + cdiPictureStateSize() + cdiSoundStateSize();
+	return sizeof(mark) + sizeof(cdiRam) + sizeof(cpu.r) + sizeof(clock) + sizeof(nextTick) + cdiRtosStateSize() + cdiPictureStateSize() + cdiSoundStateSize() + cdiMpegVideoStateSize() + cdiMpegSoundStateSize();
 }
 
 bool cdiSaveState(void* out) {
@@ -196,7 +199,9 @@ bool cdiSaveState(void* out) {
 	memcpy(p, &nextTick, sizeof(nextTick)), p += sizeof(nextTick);
 	cdiRtosStateSave(p), p += cdiRtosStateSize();
 	cdiPictureStateSave(p), p += cdiPictureStateSize();
-	cdiSoundStateSave(p);
+	cdiSoundStateSave(p), p += cdiSoundStateSize();
+	cdiMpegVideoStateSave(p), p += cdiMpegVideoStateSize();
+	cdiMpegSoundStateSave(p);
 	return true;
 }
 
@@ -215,7 +220,9 @@ bool cdiLoadState(const void* in, size_t size) {
 	if (nextTick > clock + CDI_TICK || (nextTick < clock && clock - nextTick > 100 * (uint64_t) CDI_TICK)) nextTick = clock;
 	cdiRtosStateLoad(p), p += cdiRtosStateSize();
 	cdiPictureStateLoad(p), p += cdiPictureStateSize();
-	cdiSoundStateLoad(p);
+	cdiSoundStateLoad(p), p += cdiSoundStateSize();
+	cdiMpegVideoStateLoad(p), p += cdiMpegVideoStateSize();
+	cdiMpegSoundStateLoad(p);
 	stop = false;
 	return true;
 }
