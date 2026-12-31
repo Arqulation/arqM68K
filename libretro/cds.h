@@ -9,12 +9,14 @@
 #include "libretro.h"
 #include "ami/ami.h"
 
-#define CD_IMAGES "cue|chd|ccd|iso|mds"
+#define CD_IMAGES "cue|chd|ccd|iso|mds|ecm"
 
-// Whether the path is a CD image, or an .m3u of them
+// The files ("adf|lha") that make a .zip or .7z a game of another kind
+void cdsOthers(const char* extensions);
+// Whether the path is a CD image, a .zip or .7z with none of those, or an .m3u of either
 bool cdsIs(const char* path);
-// Opens the first and puts it in the machine, which may not have power yet
-bool cdsOpen(retro_environment_t environment, struct Ami* ami, const char* path);
+// Opens the first and puts it in the machine, which may not have power yet. When it can't, it has told the player why
+bool cdsOpen(retro_environment_t environment, retro_log_printf_t log, struct Ami* ami, const char* path);
 bool cdsForCdtv(void);   // whether what it opened is a disc for that machine
 void cdsClose(void);
 

@@ -3,7 +3,7 @@
 An emulator of the Commodore Amiga, the Atari ST and the Sharp X68000, for ARM and x86 handhelds and desktops: a libretro core
 and a standalone app. One core for all of them, with the machine as a setting. The Amiga 500, 500+, 600, 1200, 3000 and
 4000/030 run games from floppy disks (.adf, .ipf), the 600, 1200, 3000 and 4000 hard-disk games (.lha), and the CDTV
-and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST runs games from floppy disks (.ipf, .st, .msa)
+and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds, .ecm). The Atari ST runs games from floppy disks (.ipf, .st, .msa)
 or a hard disk (.hdf), and so does the X68000, which is new here (.dim, .xdf, .hdm, .2hd, .d88, and .hdf for a SASI hard disk).
 
 The machine is chosen by itself: the Amiga 500 for most floppy games, or the 1200, the 600, a 60 Hz one or one without the memory
@@ -79,7 +79,8 @@ what's saved.
 ## CDs
 
 A CD image starts on the CD32 by itself, or on the CDTV if the disc was made for it, and so does an .m3u list of them,
-whose discs the frontend's disk control changes. To run a disc on the other one, choose it as the machine. Their own
+whose discs the frontend's disk control changes. A disc can stay in its .zip or .7z: a .zip is read as it is, a .7z is
+unpacked into memory, and the Archives option has other ways. To run a disc on the other one, choose it as the machine. Their own
 saved memory is kept as the game's .srm. The CD32's pad has seven buttons: A is the red one,
 B blue, X yellow, Y green, L and R the shoulders and Start is play.
 

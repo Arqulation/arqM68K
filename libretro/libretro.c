@@ -41,7 +41,8 @@ static bool loaded;
 static uint32_t shown[AMI_WIDTH * AMI_HEIGHT];   // the picture with the keyboard over it
 
 #define DISK_EXTENSIONS "adf|ipf|st|msa|dim|xdf|hdm|2hd|d88"
-#define GAME_FILES DISK_EXTENSIONS "|m3u|hdf|lha|" CD_IMAGES
+#define ARCHIVED DISK_EXTENSIONS "|hdf|lha"   // what a .zip or .7z may have instead of a CD
+#define GAME_FILES DISK_EXTENSIONS "|m3u|hdf|lha|zip|7z|" CD_IMAGES
 
 // --- The options
 
@@ -143,6 +144,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"How two thumbs type on the on-screen keyboard. Buttons, for a controller without sticks: the D-pad moves over the "
 		"left half and A, B, X and Y over the right, and L and R type.",
 		NULL, "input", { { "sticks", "Sticks" }, { "buttons", "Buttons" }, { NULL, NULL } }, "sticks" },
+	{ "arq_m68k_archives", "Archives", NULL,
+		"How a CD32 or CDTV disc in a .zip or .7z is read. In Place reads it from the archive as it is (a .7z, or a CHD inside, goes to RAM). "
+		"RAM refuses a disc it has no room for; Compressed RAM needs about a quarter less. Applies when a game is loaded.",
+		NULL, "media", { { "In Place", NULL }, { "RAM", NULL }, { "RAM, compressed", "Compressed RAM" }, { "Storage", NULL }, { NULL, NULL } }, "In Place" },
 	KEY_OPTION("x", "X", "Space"),
 	KEY_OPTION("y", "Y", "Return"),
 	KEY_OPTION("start", "Start", "P"),
@@ -155,6 +160,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 
 static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "The computer." },
+	{ "media", "Media and Saves", "How discs are read." },
 	{ "input", "Input", "The mouse, the joysticks and the keyboard on the screen." },
 	{ "input_keys", "Input: Keys", "The keys controller 1's other buttons press." },
 	{ NULL, NULL, NULL },
@@ -492,8 +498,10 @@ void retro_set_environment(retro_environment_t cb) {
 	bool noGame = true;  // (a computer starts without a disk)
 	cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &noGame);
 	arqVfsSetup(cb);
-	static const struct retro_system_content_info_override whole[] = { { CD_IMAGES, true, false }, { NULL, false, false } };
-	cb(RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE, (void*) whole);   // (a CD isn't read into memory)
+	// (A CD isn't read into memory, and RetroArch 1.22.2 extracts archives despite block_extract unless it's asked for their path)
+	static const struct retro_system_content_info_override whole[] = { { CD_IMAGES "|zip|7z", true, false }, { NULL, false, false } };
+	cb(RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE, (void*) whole);
+	cdsOthers(ARCHIVED);
 	keysOptions(optionDefinitions, "arq_m68k_key_", keyNames);
 	optionsGive(cb, &options);
 	struct retro_log_callback log;
@@ -516,7 +524,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	info->library_version = "0.1";
 	info->valid_extensions = GAME_FILES;
 	info->need_fullpath = false;
-	info->block_extract = false;
+	info->block_extract = true;   // (a CD's files belong together)
 }
 
 void retro_get_system_av_info(struct retro_system_av_info* info) {
@@ -1056,7 +1064,39 @@ static bool hardOpen(const struct retro_game_info* game) {
 
 static uint32_t const BOARD_MOST = 8u << 20;   // an expansion board's
 
+// A hard disk or a hard-disk game in an archive that came whole: its first, named archive#file as a frontend that looks inside names
+// it. Floppies stay as they are, since a game may have several in there.
+static const struct retro_game_info* insideArchive(const struct retro_game_info* game, struct retro_game_info* inner, void** data) {
+	static char name[4096 + 512];
+	if (!game || !game->path || (!arqHasExtension(game->path, "zip") && !arqHasExtension(game->path, "7z"))) {
+		return game;
+	}
+	struct string_list* const list = file_archive_get_file_list(game->path, ARCHIVED);
+	if (list && list->size && !disksIs(list->elems[0].data, DISK_EXTENSIONS)) {
+		int64_t size = 0;
+		snprintf(name, sizeof(name), "%s#%s", game->path, list->elems[0].data);
+		if (file_archive_compressed_read(name, data, NULL, &size) && size > 0) {
+			*inner = (struct retro_game_info) { .path = name, .data = *data, .size = (size_t) size };
+			game = inner;
+		}
+	}
+	if (list) {
+		string_list_free(list);
+	}
+	return game;
+}
+
+static bool loadGame(const struct retro_game_info* game);
+
 bool retro_load_game(const struct retro_game_info* game) {
+	struct retro_game_info inner;
+	void* data = NULL;
+	bool const good = loadGame(insideArchive(game, &inner, &data));
+	free(data);
+	return good;
+}
+
+static bool loadGame(const struct retro_game_info* game) {
 	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
 		return false;
@@ -1070,8 +1110,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	bool const cd = game && game->path && cdsIs(game->path);
 	bool const hard = game && game->path && arqHasExtension(game->path, "lha");
 	bool const chosen = ami.model == AMI_CDTV || ami.model == AMI_CD32;
-	if (cd && !cdsOpen(environ_cb, &ami, game->path)) {
-		arqLoadError(environ_cb, logger, "arqM68K", "the disc can't be read");
+	if (cd && !cdsOpen(environ_cb, logger, &ami, game->path)) {
 		return false;
 	}
 	ami.model = hard && ami.model != AMI_A600 && !amiIsBig(&ami) ? AMI_A1200 : cd && !chosen ? cdsForCdtv() ? AMI_CDTV : AMI_CD32 : ami.model;
