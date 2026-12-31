@@ -40,6 +40,10 @@ with its own driver starts with TOS. For one without, put EmuTOS in the system f
 and also when there's no TOS at all. The image isn't changed: what's written on it goes into a file .hdsaves in the save folder,
 one for each hard disk by its name.
 
+Without an image, an option gives the ST a new hard disk: 15 MB, empty, and the same one whatever's started. It works with EmuTOS. For
+Atari's TOS it has to be given a driver; [HDDRIVER](https://www.hddriver.net/en/demo.html) has a free demo, which its maker's page
+says how to install. What's on the disk is `arqM68K ST hard disk.hdsaves` in the save folder: delete that for an empty one.
+
 ## The Sharp X68000
 
 An X68000 disk starts one by itself, with a second disk in its second drive if there is one (an .m3u lists them). Some games

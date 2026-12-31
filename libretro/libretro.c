@@ -105,6 +105,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_m68k_st_monitor", "ST: Monitor", NULL,
 		"Colour, as games mostly need, or Atari's sharper black and white one. Applies when a game is loaded.",
 		NULL, "system", { { "color", "Colour" }, { "mono", "Black and White" }, { NULL, NULL } }, "color" },
+	{ "arq_m68k_st_hard", "ST: Hard Disk", NULL,
+		"A new 15 MB hard disk, C, empty until something's put on it: one for everything the ST runs, kept in the save folder. EmuTOS (etos512k.img in the system "
+		"folder) is the system then, unless the disk's given a driver for Atari's TOS. Leave it off for games that start from a floppy. Applies when a game is loaded.",
+		NULL, "system", { { "disabled", "None" }, { "new", "New Disk (15 MB)" }, { NULL, NULL } }, "disabled" },
 	{ "arq_m68k_x68_memory", "X68000: Memory", NULL,
 		"2 MB is what nearly all its games were made for. A few later ones need more. Applies when a game is loaded.",
 		NULL, "system", { { "1", "1 MB" }, { "2", "2 MB" }, { "4", "4 MB" }, { "8", "8 MB" }, { "12", "12 MB" }, { NULL, NULL } }, "2" },

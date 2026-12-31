@@ -16,6 +16,7 @@
 static struct St st;
 static char game[64];            // the file's name, when its program is to be started
 static bool driverless;          // the hard disk has no driver for TOS
+static bool given;               // there's a hard disk's image
 
 static void look(retro_environment_t environ, struct ArqDisk* disk, const char* path) {
 	const char* const slash = strrchr(path, '/');
@@ -171,11 +172,75 @@ static void readSetup(retro_environment_t environ) {
 	st.mono = optionIs(environ, "arq_m68k_st_monitor", "mono");
 }
 
+static void put16le(uint8_t* p, unsigned v) { p[0] = (uint8_t) v, p[1] = (uint8_t) (v >> 8); }
+static void put32be(uint8_t* p, uint32_t v) { p[0] = (uint8_t) (v >> 24), p[1] = (uint8_t) (v >> 16), p[2] = (uint8_t) (v >> 8), p[3] = (uint8_t) v; }
+
+// Whether a hard disk's first sector is one TOS starts, by its driver's sum
+static bool starts(const uint8_t* sector) {
+	unsigned sum = 0;
+	for (unsigned i = 0; i < 512; i += 2) {
+		sum += (unsigned) (sector[i] << 8 | sector[i + 1]);
+	}
+	return (sum & 0xFFFF) == 0x1234;
+}
+
+static uint8_t const hardMark[8] = { 'a', 'r', 'q', 'S', 'T', 0, 'h', 1 };
+static bool itsHard(const uint8_t* data, size_t size);
+
+// A new hard disk: one empty partition of 15 MB, as the first TOS has none past 16. Only what's written on it is kept, for whatever's
+// started, under a name of its own. (That goes by the sum of what's here, so this can't change.)
+static void newHard(retro_environment_t environ, retro_log_printf_t log) {
+	enum { START = 2, SECTORS = 30000, FAT = 80, ROOT = 256 };
+	size_t const size = (START + SECTORS) * 512;
+	uint8_t* const disk = calloc(1, size);
+	if (!disk) {
+		return;
+	}
+	put32be(disk + 0x1C2, START + SECTORS);
+	memcpy(disk + 0x1C6, "\1GEM", 4);
+	put32be(disk + 0x1CA, START);
+	put32be(disk + 0x1CE, SECTORS);
+	uint8_t* const b = disk + START * 512;
+	put16le(b + 11, 512);
+	b[13] = 2;                   // sectors to a cluster
+	put16le(b + 14, 1);          // before the first table
+	b[16] = 2;                   // tables
+	put16le(b + 17, ROOT);
+	put16le(b + 19, SECTORS);
+	b[21] = 0xF8;
+	put16le(b + 22, FAT);
+	for (int i = 0; i < 2; i++) {
+		memcpy(b + (1 + FAT * i) * 512, "\xF8\xFF\xFF\xFF", 4);
+	}
+	struct retro_game_info const its = { .path = "arqM68K ST hard disk.hdf", .data = disk, .size = size };
+	if (hardOpen(environ, log, &its, 0, &st.hard[0], hardMark, itsHard, "a new hard disk can't be made")) {
+		uint8_t first[512];
+		for (uint32_t i = 0; i < 512 / HARD_BLOCK; i++) {
+			memcpy(first + i * HARD_BLOCK, hardBlock(&st.hard[0], i), HARD_BLOCK);
+		}
+		// (It may have been given a driver)
+		driverless = !starts(first);
+		game[0] = 0;
+	}
+	given = false;
+	free(disk);
+}
+
 static bool start(retro_environment_t environ, retro_log_printf_t log, int64_t time) {
 	readSetup(environ);
+	if (!given && optionIs(environ, "arq_m68k_st_hard", "new")) {
+		newHard(environ, log);
+	}
 	if (!findTos(environ, log)) {
+		hardClose(0, &st.hard[0]);
 		arqLoadError(environ, log, "arqM68K", "the Atari ST's TOS (tos102uk.img, say; the STE's is tos162uk.img) isn't in the system folder");
 		return false;
+	}
+	// (Whoever chose a TOS may be about to give the disk its driver)
+	const char* const chosen = optionValue(environ, "arq_m68k_tos");
+	if (st.hard[0].data && driverless && !isEmuTos(st.rom) && !(chosen && strchr(chosen, '.'))) {
+		struct retro_message const m = { "The ST's hard disk needs EmuTOS (etos512k.img) in the system folder, or a driver", 400 };
+		environ(RETRO_ENVIRONMENT_SET_MESSAGE, (void*) &m);
 	}
 	st.disks[0] = st.disks[1] = NULL;
 	st.startTime = time;
@@ -185,7 +250,7 @@ static bool start(retro_environment_t environ, retro_log_printf_t log, int64_t t
 
 static void stop(void) {
 	game[0] = 0;
-	driverless = false;
+	driverless = given = false;
 	for (unsigned i = 0; i < ST_HARDS; i++) {
 		hardClose(i, &st.hard[i]);
 	}
@@ -193,22 +258,17 @@ static void stop(void) {
 // Atari's table of partitions, or a PC's, in the first sector
 static bool itsHard(const uint8_t* data, size_t size) {
 	bool its = size >= 512 && data[510] == 0x55 && data[511] == 0xAA;
-	unsigned sum = 0;
-	for (unsigned i = 0; size >= 512 && i < 512; i += 2) {
-		sum += (unsigned) (data[i] << 8 | data[i + 1]);
-	}
 	for (unsigned i = 0; size >= 512 && i < 4; i++) {
 		const uint8_t* const p = data + 0x1C6 + i * 12;
 		its |= p[0] & 1 && (!memcmp(p + 1, "GEM", 3) || !memcmp(p + 1, "BGM", 3) || !memcmp(p + 1, "XGM", 3));
 	}
-	// (TOS starts a first sector that adds up to this)
-	driverless = its && (sum & 0xFFFF) != 0x1234;
+	driverless = its && !starts(data);
+	given = its;
 	return its;
 }
 
 static bool hard(retro_environment_t environ, retro_log_printf_t log, const struct retro_game_info* game, unsigned which) {
-	static uint8_t const mark[8] = { 'a', 'r', 'q', 'S', 'T', 0, 'h', 1 };
-	return hardOpen(environ, log, game, which, &st.hard[which], mark, itsHard, "this isn't an Atari ST's hard disk");
+	return hardOpen(environ, log, game, which, &st.hard[which], hardMark, itsHard, "this isn't an Atari ST's hard disk");
 }
 
 static void reset(void) { stReset(&st); }
