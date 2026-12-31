@@ -297,7 +297,7 @@ static bool padHas(unsigned id) {
 }
 
 static void giveDescriptors(void) {
-	const struct OskPage* const pages[] = { other ? other->page : &keyboardPage, &numberPage };
+	const struct OskPage* const pages[] = { other && other->page ? other->page : &keyboardPage, &numberPage };
 	oskUse(pages, oskWanted ? 2 : 0);
 	static struct retro_input_descriptor d[2 * STICK + 2 * PAD_BUTTONS + 2 * JAGUAR_BUTTONS + BUTTONS + 10];
 	static char names[BUTTONS][24];
@@ -676,6 +676,10 @@ static bool hardIn(const struct retro_game_info* game, unsigned which, char* pat
 // Which a game's disk is for, or was asked for with one that doesn't say, or with none: NULL for an Amiga
 static const struct Computer* computerFor(const struct retro_game_info* game) {
 	bool const asked = optionIs(environ_cb, "arq_m68k_model", "st"), askedSharp = optionIs(environ_cb, "arq_m68k_model", "x68000");
+	if (game && game->path && cdsIs(game->path) && cdsFor(game->path) == CD_FOR_CDI) {
+		philips.look(environ_cb, NULL, game->path);
+		return &philips;
+	}
 	if (!game || !game->path || arqHasExtension(game->path, "lha") || cdsIs(game->path)) {
 		return game ? NULL : asked ? &atari : askedSharp ? &sharp : NULL;
 	}
@@ -713,6 +717,13 @@ static bool loadOther(const struct retro_game_info* game) {
 	if (!other->start(environ_cb, logger, playersTime())) {
 		other = NULL;
 		return false;
+	}
+	if (!other->disks) {
+		loaded = true;
+		readOptions();
+		bool no = false;
+		environ_cb(RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS, &no);
+		return true;
 	}
 	char hard[4096];
 	bool const alone = game && game->path && arqHasExtension(game->path, "hdf");
@@ -1048,7 +1059,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		arqLoadError(environ_cb, logger, "arqM68K", "the disc can't be read");
 		return false;
 	}
-	ami.model = hard && ami.model != AMI_A600 && !amiIsBig(&ami) ? AMI_A1200 : cd && !chosen ? cdsForCdtv() ? AMI_CDTV : AMI_CD32 : ami.model;
+	ami.model = hard && ami.model != AMI_A600 && !amiIsBig(&ami) ? AMI_A1200 : cd && !chosen ? cdsFor(game->path) == CD_FOR_CDTV ? AMI_CDTV : AMI_CD32 : ami.model;
 	// (Those with a CD have no floppy drive)
 	ami.model = game && !cd && ami.model == AMI_CD32 ? AMI_A1200 : game && !cd && ami.model == AMI_CDTV ? AMI_A500 : ami.model;
 	if (hard) {
@@ -1127,7 +1138,9 @@ void retro_unload_game(void) {
 
 void retro_reset(void) {
 	if (other) {
-		disksDrives(other->drives(environ_cb) - 1);
+		if (other->disks) {
+			disksDrives(other->drives(environ_cb) - 1);
+		}
 		other->reset();
 		return;
 	}

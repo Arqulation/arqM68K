@@ -26,7 +26,7 @@ struct Held {
 
 struct Computer {
 	const char* disk;            // what's said of a file it can't read
-	const struct DisksKind* disks;
+	const struct DisksKind* disks;   // NULL for one that takes a CD, whose image's path look is given
 	const struct OskPage* page;
 	const char* buttons[2];      // A's and B's names
 
@@ -67,6 +67,6 @@ struct Computer {
 bool keptPath(retro_environment_t environ, const char* game, const char* ending, char* path, size_t size);
 bool keptWrite(retro_log_printf_t log, const char* path, const uint8_t* data, size_t size);
 
-extern const struct Computer atari, sharp;
+extern const struct Computer atari, sharp, philips;
 
 #endif

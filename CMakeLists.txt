@@ -31,8 +31,9 @@ add_subdirectory(arqulators)
 
 find_package(Threads REQUIRED)
 add_library(arq_m68k STATIC src/ami/ami.c src/ami/chips.c src/ami/keyboard.c src/ami/ide.c src/ami/scsi.c src/ami/akiko.c src/ami/cdtv.c src/ami/cd.c src/ami/hard.c src/ami/whdload.c src/ami/cpu.c src/ami/cpu20.c src/ami/cpu30.c
-	src/st/st.c src/st/video.c src/st/keyboard.c src/st/start.c src/st/blitter.c src/st/msa.c src/st/hard.c src/st/cpu.c src/hard.c
-	src/x68k/x68k.c src/x68k/video.c src/x68k/dma.c src/x68k/disk.c src/x68k/sasi.c src/x68k/cpu.c)
+	src/st/st.c src/st/video.c src/st/keyboard.c src/st/start.c src/st/blitter.c src/st/msa.c src/st/hard.c src/st/cpu.c src/hard.c src/cdfor.c
+	src/x68k/x68k.c src/x68k/video.c src/x68k/dma.c src/x68k/disk.c src/x68k/sasi.c src/x68k/cpu.c
+	src/cdi/label.c src/cdi/files.c src/cdi/module.c src/cdi/machine.c src/cdi/picture.c src/cdi/rtos.c src/cdi/sound.c)
 target_include_directories(arq_m68k PUBLIC src)
 target_link_libraries(arq_m68k PUBLIC arqulators-m68k arqulators-m68020 arqulators-cia arqulators-mc68901 arqulators-ay8910 arqulators-opm arqulators-msm6242 arqulators-rp5c01 arqulators-floppy arqulators-disc arqulators-lha arqulators-common Threads::Threads)
 target_compile_options(arq_m68k PRIVATE -O3 -falign-functions=64)
@@ -52,15 +53,27 @@ target_link_libraries(strun arq_m68k ZLIB::ZLIB)
 add_executable(x68run tests/x68run.c)
 target_link_libraries(x68run arq_m68k ZLIB::ZLIB)
 
+# The same with the CD-i, and what says what a CD-i disc is
+add_executable(cdirun tests/cdirun.c)
+target_link_libraries(cdirun arq_m68k ZLIB::ZLIB)
+
+add_executable(cdiinfo tests/cdiinfo.c)
+target_link_libraries(cdiinfo arq_m68k ZLIB::ZLIB)
+
 # The machine's own parts on programs made in the test
 enable_testing()
 add_executable(amitest tests/amitest.c)
 target_link_libraries(amitest arq_m68k)
 add_test(NAME ami COMMAND amitest)
 
+# The machine a CD is for, on images made in the test
+add_executable(cdfortest tests/cdfortest.c)
+target_link_libraries(cdfortest arq_m68k ZLIB::ZLIB)
+add_test(NAME cdfor COMMAND cdfortest)
+
 # The libretro core, with Arqulators' libretro pieces (core options, files) and RetroArch's archive reading
 # for games in a .zip or .7z
-add_library(arq_m68k_libretro SHARED libretro/libretro.c libretro/atari.c libretro/sharp.c libretro/harddisk.c libretro/cds.c libretro/machines.c libretro/programs.c)
+add_library(arq_m68k_libretro SHARED libretro/libretro.c libretro/atari.c libretro/sharp.c libretro/philips.c libretro/harddisk.c libretro/cds.c libretro/machines.c libretro/programs.c)
 if(ANDROID)
 	set_target_properties(arq_m68k_libretro PROPERTIES OUTPUT_NAME arq_m68k_libretro_android)
 endif()
@@ -72,7 +85,7 @@ target_link_options(arq_m68k_libretro PRIVATE -Wl,--version-script=${ARQULATORS_
 option(ARQ_M68K_APP "Build arq_m68k, the standalone SDL2 app" OFF)
 if(ARQ_M68K_APP)
 	arqulators_app(arq_m68k-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
-		SOURCES libretro/libretro.c libretro/atari.c libretro/sharp.c libretro/harddisk.c libretro/cds.c libretro/machines.c libretro/programs.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
+		SOURCES libretro/libretro.c libretro/atari.c libretro/sharp.c libretro/philips.c libretro/harddisk.c libretro/cds.c libretro/machines.c libretro/programs.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
 		LIBS arq_m68k arqulators-disks arqulators-libretro)
 endif()
 
