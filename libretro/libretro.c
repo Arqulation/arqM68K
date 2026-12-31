@@ -716,10 +716,16 @@ static const struct Computer* computerFor(const struct retro_game_info* game) {
 	char hard[4096];
 	if (hardIn(game, 0, hard, sizeof(hard))) {
 		uint8_t start[2048];
-		FILE* const f = fopen(hard, "rb");
-		size_t const size = f ? fread(start, 1, sizeof(start), f) : 0;
-		if (f) {
-			fclose(f);
+		size_t size = 0;
+		if (game->data && arqHasExtension(game->path, "hdf")) {   // (one in an archive has no file to open)
+			size = game->size < sizeof(start) ? game->size : sizeof(start);
+			memcpy(start, game->data, size);
+		} else {
+			FILE* const f = fopen(hard, "rb");
+			size = f ? fread(start, 1, sizeof(start), f) : 0;
+			if (f) {
+				fclose(f);
+			}
 		}
 		return !sharp.itsHard(start, size) && atari.itsHard(start, size) ? &atari : &sharp;
 	}
