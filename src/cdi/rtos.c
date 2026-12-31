@@ -160,6 +160,7 @@ static struct Rtos {
 		uint8_t owner;                           // the process that started the play, as its place among them
 		uint32_t due;                            // toward the next picture: a thousandth of a picture a field's part
 		bool started, starved, ending;           // sound decoded since the play began; none left to decode; the last picture is up
+		uint16_t quiet;                          // ticks since any of its stream came from the disc
 		uint16_t map;                            // the map being played
 		uint32_t list, status;                   // the play control list or the map in memory, and the ASY block
 	} movie[2];
@@ -1282,6 +1283,7 @@ static int movieSet(uint32_t code) {
 		m->owner = (uint8_t) (os.current - os.processes);
 		m->due = 0;
 		m->started = m->starved = m->ending = false;
+		m->quiet = 0;
 		if (kind == MOVIE_SOUND) {
 			cdiMpegSoundFlush();
 			cdiSoundMpegAttenuation(cdiRead32(map + MD_At_LL));
@@ -1359,6 +1361,7 @@ static void moviePack(int kind, const uint8_t* data, uint32_t size, uint32_t str
 			if (from > end) from = end;
 			if (kind == MOVIE_VIDEO && id == 0xe0 + (stream & 15)) cdiMpegVideoData(data + from, end - from);
 			if (kind == MOVIE_SOUND && id == 0xc0 + (stream & 31)) cdiMpegSoundData(data + from, end - from);
+			os.movie[kind].quiet = 0;
 		}
 		at = end;
 	}
@@ -1393,7 +1396,7 @@ static void movieDrain(void) {
 // the events' own bits.
 enum { EVENT_PICTURE = 2, EVENT_GROUP = 4, EVENT_SEQUENCE = 8, EVENT_LAST = 16, EVENT_END = 128, EVENT_UNDERFLOW = 256, EVENT_NEW = 512 };
 // The sound's (Figure IX.8.14): no data left to decode, and decoding begun
-enum { SOUND_EVENT_UNDERFLOW = 8, SOUND_EVENT_DECODING = 16 };
+enum { SOUND_EVENT_UNDERFLOW = 8, SOUND_EVENT_DECODING = 16, SOUND_QUIET = 50 };
 static void movieEvents(struct Movie* m, uint32_t events) {
 	if (m->status) cdiWrite16(m->status + ASY_Stat, (cdiRead16(m->status + ASY_Stat) & 0x8001) | events);
 	uint32_t const asked = events & m->events & 0x7fe;
@@ -1427,12 +1430,15 @@ static void movieField(void) {
 static void movieSound(void) {
 	struct Movie* const m = &os.movie[MOVIE_SOUND];
 	if (!m->playing || m->paused) return;
+	if (m->quiet < 0xffff) m->quiet++;
 	static int16_t pairs[CDI_MPEG_SOUND_FRAME * 2];
 	while (cdiSoundMpegWaiting() < CDI_MPEG_SOUND_FRAME * 2) {
 		int rate;
 		uint32_t header;
 		if (!cdiMpegSoundFrame(pairs, &rate, &header)) {
-			if (m->started && !m->starved && !cdiSoundMpegWaiting()) {
+			// The stream comes from the disc a buffer at a time, and the decoder here doesn't wait as its time
+			// stamps would have it wait: so it is out of data only when none has come for half a second
+			if (m->started && !m->starved && !cdiSoundMpegWaiting() && m->quiet >= SOUND_QUIET) {
 				m->starved = true;
 				movieEvents(m, SOUND_EVENT_UNDERFLOW);
 			}
@@ -1572,15 +1578,30 @@ static uint32_t* physicalLine(int t, uint32_t line) {
 }
 
 // A stretch of a line table read, written or filled with no-operations.
-enum { LCT_READ, LCT_WRITE, LCT_FILL, PHYSICAL_FIELD = 280 };
+enum { LCT_READ, LCT_WRITE, LCT_FILL, PHYSICAL_LINES = 512 };
 static int tableBlock(int what, bool physical) {
 	int t = table(cdiReg(D3), true);
 	uint32_t line = cdiReg(D4) & 0xffff, column = cdiReg(D5) & 0xffff, count = cdiReg(D6) & 0xffff, columns = cdiReg(D7) & 0xffff;
 	uint32_t at = cdiReg(A0), most = physical && !os.tables[t < 0 ? 0 : t].high ? (os.tables[t < 0 ? 0 : t].length + 1u) / 2 : os.tables[t < 0 ? 0 : t].length;
-	// A physical table has each field's lines, the second field's from line 280 on: one program writes
-	// its first line and then line 280 with the same instruction. (Guess: 280 is a field's most lines on
-	// either player.) The two fields are one table here.
-	if (physical && t >= 0 && !os.tables[t].high && line >= PHYSICAL_FIELD) line -= PHYSICAL_FIELD;
+	// A physical table's lines are counted as the display's own, up to 512 (the Green Book's note to
+	// DC_PWrLCT), of which a 525 line player shows fewer than a 625 line one: a program written for both
+	// turns a matte on at line 0 and off at line 280. What is written to lines this player's table doesn't
+	// have is taken and goes nowhere; read, they are no-operations
+	if (physical && t >= 0 && line < PHYSICAL_LINES && count <= PHYSICAL_LINES - line && column < LCT_COLUMNS && columns <= LCT_COLUMNS - column && line + count > most) {
+		for (uint32_t i = 0; i < count; i++) {
+			for (uint32_t c = 0; c < columns; c++, at += 4) {
+				if (line + i >= most) {
+					if (what == LCT_READ) cdiWrite32(at, DCP_NOP);
+				} else if (what == LCT_READ) {
+					cdiWrite32(at, physicalLine(t, line + i)[column + c]);
+				} else {
+					physicalLine(t, line + i)[column + c] = what == LCT_WRITE ? cdiRead32(at) : DCP_NOP;
+				}
+			}
+		}
+		if (what == LCT_READ) cdiSetReg(D0, (cdiReg(D0) & 0xffff0000) | ((count * columns) & 0xffff));
+		return 0;
+	}
 	if (t < 0 || line >= most || count > most - line || column >= LCT_COLUMNS || columns > LCT_COLUMNS - column) return -1;
 	for (uint32_t i = 0; i < count; i++) {
 		uint32_t* row = physical ? physicalLine(t, line + i) : tableLine(t, line + i);
