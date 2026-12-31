@@ -152,6 +152,7 @@ static struct Rtos {
 		uint32_t color, blinkFields;   // the fields gone by since the blinking was set
 		uint16_t pattern[16];
 	} cursor;
+	bool cartridge;   // the Digital Video cartridge is fitted: its memory, and its two decoders
 	// The Digital Video cartridge's two decoders, as the Full Motion Manager's calls leave them
 	struct Movie {
 		uint32_t descriptor[MAX_MOVIE_MAPS];   // where each map's descriptor is, 0 for none
@@ -642,7 +643,8 @@ static const char csd[] =
 	"6:/cdplayer:SK#3:ND#1:DV#0:\r"
 	"7:/audioset:\r"
 	"8:/monitor:LI=\"525\":DV#0:\r"
-	"9:/pipe:\r"
+	"9:/pipe:\r";
+static const char csdCartridge[] =
 	// The Digital Video cartridge's two decoders (the Green Book's IX.4.6.4 and IX.5.6.4): a megabyte of
 	// video buffer, which is 8 megabits. Their names are the system's to choose too
 	"90:/mv:SZ#8:SD#0:DV#0:SP#1:RV=\"CTP1\":\r"
@@ -779,6 +781,22 @@ static uint32_t nvrOf(uint32_t path) {
 	return os.nvram[at] == 0xff ? 0 : at;
 }
 
+static bool nvrOpen(const char* name);
+
+// The configuration is this player's, whatever the battery RAM had kept from another start: with the
+// cartridge's lines when it is fitted, and without them when it isn't. (A player makes it anew at each
+// start.) Left as it is while a path has it open, or if what else is kept leaves it no room.
+static void nvrConfigure(void) {
+	char whole[sizeof(csd) + sizeof(csdCartridge)];
+	snprintf(whole, sizeof(whole), "%s%s", csd, os.cartridge ? csdCartridge : "");
+	uint32_t const at = nvrFind("csd"), size = (uint32_t) strlen(whole);
+	bool const there = os.nvram[at] != 0xff;
+	if (there && nvrLong(at + NVR_SIZE_AT) == size && !memcmp(os.nvram + at + NVR_HEADER, whole, size)) return;
+	if (nvrOpen("csd")) return;
+	if (there) nvrRemove(at);
+	if (!nvrAdd("csd", (const uint8_t*) whole, size)) nvrAdd("csd", (const uint8_t*) csd, (uint32_t) strlen(csd));
+}
+
 static bool nvrOpen(const char* name) {
 	for (int n = 0; n < MAX_PATHS; n++) {
 		if (os.paths[n].kind == PATH_NVR && sameName(os.paths[n].file, name)) return true;
@@ -854,6 +872,7 @@ static int i_open(void) {
 		os.paths[n].kind = PATH_NVR_DIRECTORY;
 	} else if (startsWith(path, "/nvr")) {
 		const char* name = path[4] ? path + 5 : "";
+		if (sameName(name, "csd")) nvrConfigure();
 		if (strlen(name) >= NVR_NAME || os.nvram[nvrFind(name)] == 0xff) return E_PNNF;
 		os.paths[n].kind = PATH_NVR;
 		snprintf(os.paths[n].file, sizeof(os.paths[n].file), "%s", name);
@@ -861,7 +880,7 @@ static int i_open(void) {
 		char whole[160];
 		if (!onDisc(path, 0, whole, sizeof(whole)) || !cdiFindFile(disc, &os.label, whole, &os.paths[n].disc)) return E_PNNF;
 		os.paths[n].kind = PATH_DISC;
-	} else if (startsWith(path, "/ap") || startsWith(path, "/vid") || startsWith(path, "/ptr") || startsWith(path, "/mv") || startsWith(path, "/ma")) {
+	} else if (startsWith(path, "/ap") || startsWith(path, "/vid") || startsWith(path, "/ptr") || (os.cartridge && (startsWith(path, "/mv") || startsWith(path, "/ma")))) {
 		// A device of the configuration's: the path is given, and what is asked of it isn't answered yet.
 		os.paths[n].kind = PATH_DEVICE;
 	} else {
@@ -3199,10 +3218,16 @@ static uint32_t adjust(uint32_t list, uint32_t data, uint32_t base, uint32_t end
 // bank B with two links to it, and under it the data area: the variables, then the stack, then the
 // parameters.
 static void clearState(void);
+static bool cartridgeFitted = true;
+void cdiRtosCartridge(bool fitted) {
+	cartridgeFitted = fitted;
+}
+
 bool cdiRtosStart(struct Disc* d, void (*log)(const char* line)) {
 	logLine = log;
 	disc = d;
 	clearState();
+	os.cartridge = cartridgeFitted;
 	os.current = os.processes;
 	memset(os.modules, 0, sizeof(os.modules));
 	memset(os.processes, 0, sizeof(os.processes));
@@ -3242,7 +3267,7 @@ bool cdiRtosStart(struct Disc* d, void (*log)(const char* line)) {
 		os.paths[n].mode = 3;
 	}
 	os.freeMemory[0].start = CDI_SYSTEM_STACK;
-	os.freeMemory[0].end = CDI_RAM_SIZE;
+	os.freeMemory[0].end = os.cartridge ? CDI_RAM_SIZE : CDI_BASE_SIZE;
 	os.freeCount = 1;
 	if (!cdiReadLabel(d, &os.label)) return false;
 	uint32_t error;

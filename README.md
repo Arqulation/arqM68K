@@ -62,7 +62,7 @@ calls, the disc, the picture and the sound. So a program runs as far as the call
 for something that isn't stops there; `docs/ROADMAP.md` has what is and isn't. A player's own ROM as an option comes last.
 
 The pad's directions or a mouse move the pointer, A is its first button and B its second. The player has the Digital Video
-cartridge fitted, for the discs with MPEG video and sound. The player's battery memory, where games save, is kept as the game's .srm.
+cartridge fitted, for the discs with MPEG video and sound, unless the option takes it out. The player's battery memory, where games save, is kept as the game's .srm.
 
 ## Hard-disk games
 

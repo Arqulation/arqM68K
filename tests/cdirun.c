@@ -82,6 +82,8 @@ int main(int argc, char** argv) {
 	}
 	printf("%s\n", argv[1]);
 	cdiPower();
+	// (CDI_NO_CARTRIDGE in the environment: a player without the Digital Video cartridge)
+	cdiRtosCartridge(!getenv("CDI_NO_CARTRIDGE"));
 	if (!cdiRtosStart(d, print)) {
 		printf("  no program that loads\n");
 		return 1;

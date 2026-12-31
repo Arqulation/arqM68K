@@ -78,6 +78,8 @@ void cdiWrite32(uint32_t address, uint32_t value);
 // and a system call answered, which the processor has just trapped for. log, when set, gets a line for
 // every call.
 bool cdiRtosStart(struct Disc* d, void (*log)(const char* line));
+// Whether the player has the Digital Video cartridge, for the starts after this. It has, until told otherwise.
+void cdiRtosCartridge(bool fitted);
 void cdiRtosCall(void);
 // TRAP #1 to #15, a call of a trap handler's.
 void cdiRtosTrap(int number);

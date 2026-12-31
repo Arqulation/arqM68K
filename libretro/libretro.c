@@ -111,6 +111,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_m68k_x68_clock", "X68000: Processor Speed", NULL,
 		"10 MHz, as the first X68000s had, or 16, as the XVI has: smoother in some later games, and too fast for some early ones. Applies when a game is loaded.",
 		NULL, "system", { { "10", "10 MHz" }, { "16", "16.7 MHz" }, { NULL, NULL } }, "10" },
+	{ "arq_m68k_cdi_cartridge", "CD-i: Digital Video Cartridge", NULL,
+		"The cartridge that plays MPEG video, with the memory it adds. Discs made for it need it, and nearly all others run with it too. Applies on Restart.",
+		NULL, "system", SWITCH_VALUES, "enabled" },
 	{ "arq_m68k_port1", "Mouse Port", NULL,
 		"What's in the mouse's port. Auto: the mouse, until controller 2 is used as a joystick there. Controller 1 "
 		"is always the joystick in port 2, where most games want it.",

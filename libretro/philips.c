@@ -47,6 +47,7 @@ static bool start(retro_environment_t environ, retro_log_printf_t log, int64_t t
 		return false;
 	}
 	cdiPower();
+	cdiRtosCartridge(!optionIs(environ, "arq_m68k_cdi_cartridge", "disabled"));
 	if (!cdiRtosStart(disc, NULL)) {
 		arqLoadError(environ, log, "arqM68K", "this CD-i disc has no program the machine can start");
 		stop();
