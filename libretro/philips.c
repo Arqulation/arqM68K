@@ -85,7 +85,9 @@ static void run(const struct Held* held) {
 	int const x = (pad[RETRO_DEVICE_ID_JOYPAD_RIGHT] - pad[RETRO_DEVICE_ID_JOYPAD_LEFT]) * PAD_SPEED + held->mouseX;
 	int const y = (pad[RETRO_DEVICE_ID_JOYPAD_DOWN] - pad[RETRO_DEVICE_ID_JOYPAD_UP]) * PAD_SPEED + held->mouseY;
 	cdiRtosPointer(x, y, (pad[RETRO_DEVICE_ID_JOYPAD_A] || held->left ? 1u : 0u) | (pad[RETRO_DEVICE_ID_JOYPAD_B] || held->right ? 2u : 0u));
-	cdiRun(FIELD);
+	// A program that ends leaves a player at its own start screen, from where the disc is played again:
+	// here the disc starts again at once
+	if (cdiRun(FIELD) == CDI_STOPPED) reset();
 	cdiRtosPicture(pixels);
 	frames = cdiSoundTake(samples, SOUND_MOST);
 }
