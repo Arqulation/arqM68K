@@ -5,6 +5,7 @@ and a standalone app. One core for all of them, with the machine as a setting. T
 4000/030 run games from floppy disks (.adf, .ipf), the 600, 1200, 3000 and 4000 hard-disk games (.lha), and the CDTV
 and CD32 their CDs (.chd, .cue, .iso, .ccd, .mds). The Atari ST runs games from floppy disks (.ipf, .st, .msa)
 or a hard disk (.hdf), and so does the X68000, which is new here (.dim, .xdf, .hdm, .2hd, .d88, and .hdf for a SASI hard disk).
+The Philips CD-i is started on here too: it runs its discs (the same CD images) without a ROM, and not all of them yet.
 
 The machine is chosen by itself: the Amiga 500 for most floppy games, or the 1200, the 600, a 60 Hz one or one without the memory
 expansion for those that are known to need it, by their disks' checksums. The core options change it. An archive with several
@@ -57,6 +58,16 @@ file .hdsaves in the save folder.
 
 A is the first button and B the second. MIDI and the later models with a SCSI disk (.hds) aren't there yet.
 
+## The Philips CD-i
+
+A CD-i disc starts a CD-i by itself: the disc says what it is, in the label every CD-i disc has. It needs no ROM. A player's
+ROM is its operating system, CD-RTOS, and here the machine answers the disc's programs itself where that would: their system
+calls, the disc, the picture and the sound. So a program runs as far as the calls it makes are answered, and one that asks
+for something that isn't stops there; `docs/ROADMAP.md` has what is and isn't. A player's own ROM as an option comes last.
+
+The pad's directions or a mouse move the pointer, A is its first button and B its second. The player has the Digital Video
+cartridge fitted, for the discs with MPEG video and sound, unless the option takes it out. The player's battery memory, where games save, is kept as the game's .srm.
+
 ## Hard-disk games
 
 An .lha archive of a game installed for WHDLoad starts by itself, on the Amiga 1200 (or the 600, 3000 or 4000 if one is chosen)
@@ -103,6 +114,10 @@ This makes `arq_m68k_libretro.so`. `-DARQ_M68K_APP=ON` builds the app too.
 
 - `amirun` runs the machine without a screen and prints checksums (`tests/amirun.c` lists what it can do).
 - `strun` does the same with the Atari ST, and `x68run` with the X68000.
+- `cdimpeg` decodes the MPEG video and sound in a stretch of a CD-i disc's sectors to files.
+- `cdirun` runs a CD-i disc and prints the system calls its programs make; it can write the picture and the sound to
+  files, hold the pad's buttons at set times, and check that a save state replays. `cdiinfo` says what a CD-i disc is.
+- `cdfortest` checks which machine a CD is taken to be for, on images made in the test.
 - `amitest` checks the machine on a small program made in the test.
 - `coretest` drives the libretro core and checks that save states replay exactly.
 

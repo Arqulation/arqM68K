@@ -109,9 +109,40 @@ every game of its kind starts and answers input.
 
 ## 8. The Philips CD-i
 
-Not started here.
+Without a ROM: the disc's programs are loaded from the disc and CD-RTOS's calls answered here, by the OS-9 Technical Manual
+and the Green Book. Where those give a call's registers and not its number, the number is read from the programs' own
+library routines, or is a guess that the comments name. A player's ROM, with the chips it drives, is the last item.
 
-- [ ] The CD-i 200 and 220 (the SCC68070 and the MCD212): the player's own screen, then discs and sound
+- [x] The SCC68070 as a switch of Arqulators' 68000, by Philips's data sheet: its clocks, its exception frames and RTE.
+  Left: its on-chip parts, the instruction carried on after a bus error, where in an instruction its bus cycles fall
+- [x] A disc known for a CD-i's by its label, before the CD32 and the CDTV are thought of
+- [x] The kernel's calls: memory by its two banks and its map, modules, trap handlers (in system state too), processes
+  in turn on a clock of 100 ticks, signals with intercept routines one inside another, events, alarms, the time, a
+  program's own system calls (F$SSvc), its going on to the system's, the system's own signals sent through a
+  program's F$Send, and the few system globals programs read, in memory where the reset vector points. Left:
+  priorities and ages, exceptions passed to a program, a path's number for each process, a module's CRC, the `cio` library a player's ROM holds, and the `math` library's functions: it links, and each
+  function waits for a program that uses it to tell its number
+- [x] The disc: files and directories to start from, and real-time plays into a program's buffers with their signals,
+  at 75 sectors a second, past a file's end and with their channels changed. Left: seek times, the raw device, CD audio
+- [x] The picture, by the Green Book's decoder model: the display control tables run each field and line, both planes in
+  the CLUT, run-length, DYUV and RGB555 codings, color keys, mattes, pixel hold, mixing, the backdrop, the cursor
+  with its blinking, and the video interrupt as a signal or as the driver's event. Left: interlace, the 625 line
+  player, the extended case
+- [x] Sound: ADPCM of levels A, B and C from soundmaps and straight from the disc, soundmaps mixed into stereo ones,
+  and the four attenuators. Left: de-emphasis
+- [x] The pointer, from the pad or a mouse. Left: the second player, a keyboard
+- [x] Save states, checked when loaded
+- [x] The battery RAM as the Green Book lays it out, its files made, written and deleted, kept as the game's .srm
+- [x] The Digital Video cartridge, by an option: its megabyte of memory and its video buffer as memory, the Full
+  Motion Manager's calls with their numbers read from a program's library, plays from the disc into the two decoders,
+  their events as signals, and the MPEG picture behind the planes. MPEG video is written from ITU-T H.262, whose annex
+  D.9 names what differs in ISO/IEC 11172-2, with its code tables made from that text (`tools/mpegtables.py`). Layer I
+  and layer II sound and the packs and packets are written without ISO/IEC 11172, which isn't among the manuals here.
+  Picture and sound are kept in step by the stream's clock references and time stamps. MV_Status and MA_Status are
+  written by the Green Book, with no program here to call them. Left: plays from memory, still pictures, speeds other
+  than normal, loops, and the calls no program here has made
+- [ ] Discs of more than one, in the frontend's disk control
+- [ ] A player's own ROM as an option, on the chips it drives: the MCD212, the CDIC, the SLAVE, the SCC68070's own parts
 
 ## How the hardware is decided
 

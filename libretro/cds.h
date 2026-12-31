@@ -8,6 +8,7 @@
 
 #include "libretro.h"
 #include "ami/ami.h"
+#include "cdfor.h"
 
 #define CD_IMAGES "cue|chd|ccd|iso|mds"
 
@@ -15,7 +16,8 @@
 bool cdsIs(const char* path);
 // Opens the first and puts it in the machine, which may not have power yet
 bool cdsOpen(retro_environment_t environment, struct Ami* ami, const char* path);
-bool cdsForCdtv(void);   // whether what it opened is a disc for that machine
+// The machine the image's disc was made for (cdfor.h). Asked more than once of the same path, it looks once
+enum CdFor cdsFor(const char* path);
 void cdsClose(void);
 
 #endif

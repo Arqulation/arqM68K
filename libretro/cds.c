@@ -112,7 +112,15 @@ bool cdsOpen(retro_environment_t environment, struct Ami* ami, const char* path)
 	return true;
 }
 
-bool cdsForCdtv(void) { return cdForCdtv(&disc); }
+enum CdFor cdsFor(const char* path) {
+	static char asked[4096];
+	static enum CdFor machine;
+	if (strcmp(asked, path) || machine == CD_FOR_NONE) {
+		snprintf(asked, sizeof(asked), "%s", path);
+		machine = cdFor(path);
+	}
+	return machine;
+}
 
 void cdsClose(void) {
 	if (machine) {
