@@ -32,7 +32,7 @@ desktop, where the game's program has to be double-clicked. With TOS 1.04 in the
 (an option turns it off). The core options also have the memory, the TOS version and the monitor.
 
 The model is an option too: the ST, the Mega ST with its blitter and clock, or the STE with its 4,096 colours, scrolling, blitter and
-sampled sound with its volumes and tone controls. The STE's extra controller ports are there with nothing plugged in.
+sampled sound with its volumes and tone controls. Its two extra controller ports take the Jaguar's pads, by an option.
 
 An .hdf with Atari's table of partitions, or a PC's, is a hard disk the ST starts from; an .m3u can list it with floppies, and
 with a second hard disk after it. A disk

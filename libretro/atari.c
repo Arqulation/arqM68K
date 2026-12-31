@@ -266,6 +266,7 @@ static void run(const struct Held* held) {
 	}
 	bool const mouse = held->mouseX || held->mouseY || held->left || held->right;
 	in->stick0 = held->joystick || (!held->mouse && (in->stick[0] || (wasStick && !mouse)));
+	memcpy(in->pads, held->jaguar, sizeof(in->pads));
 	in->mouseX = held->mouseX, in->mouseY = held->mouseY;
 	in->left = held->left, in->right = held->right;
 	stRunFrame(&st);
@@ -276,6 +277,7 @@ static void run(const struct Held* held) {
 	}
 }
 
+static bool jaguarPads(void) { return st.model == ST_STE; }
 static bool turning(void) { return st.m.fdc.busy || st.m.hard.state; }
 static const uint32_t* picture(unsigned* width, unsigned* height, unsigned* stride) {
 	*width = (unsigned) st.width, *height = (unsigned) st.height, *stride = ST_WIDTH;
@@ -310,4 +312,4 @@ static void* ram(size_t* size) {
 static unsigned timing(void) { return sixty() ? 60 : 50; }
 
 const struct Computer atari = { "an Atari ST", &disks, &page, { "Fire", "Fire" }, look, start, itsHard, hard, ST_HARDS, stop, reset, insert, blank, drives, run, turning, picture, sound,
-	info, timing, sixty, stateSize, save, load, ram, NULL };
+	info, timing, sixty, stateSize, save, load, ram, NULL, jaguarPads };

@@ -117,8 +117,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", { { "auto", "Auto" }, { "mouse", "Mouse" }, { "joystick", "Joystick" }, { NULL, NULL } }, "auto" },
 	{ "arq_m68k_pads", "Controller Type", NULL,
 		"Auto: the CD32 has its own pads and the other machines joysticks. Some hard-disk games use a CD32 pad's buttons too. "
-		"A is its red button, B blue, X yellow, Y green, L and R the shoulders and Start is play; with joysticks, those past A and B press keys.",
-		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joysticks" }, { "cd32", "CD32 Pads" }, { NULL, NULL } }, "auto" },
+		"A is its red button, B blue, X yellow, Y green, L and R the shoulders and Start is play; with joysticks, those past A and B press keys. "
+		"Jaguar pads go in the STE's two extra ports, for the few games that read them: Y is C, X option, Start pause, L *, R # and L3 0.",
+		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joysticks" }, { "cd32", "CD32 Pads" }, { "jaguar", "Jaguar Pads (STE)" }, { NULL, NULL } }, "auto" },
 	{ "arq_m68k_left_stick_dpad", "Left Stick as D-Pad", NULL,
 		"The left stick presses the D-pad too. Off: the game ignores the left stick.",
 		NULL, "input", SWITCH_VALUES, "enabled" },
@@ -267,7 +268,26 @@ static const struct {
 	{ RETRO_DEVICE_ID_JOYPAD_START, AMI_PLAY, "Play/Pause" },
 };
 enum { PAD_BUTTONS = sizeof(padButtons) / sizeof(*padButtons) };
+// The Jaguar's, for the STE: which of its four rows, and the row's bit
+static const struct {
+	uint8_t id, row, line;
+	const char* name;
+} jaguarButtons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, 0, 1, NULL }, { RETRO_DEVICE_ID_JOYPAD_DOWN, 0, 2, NULL },
+	{ RETRO_DEVICE_ID_JOYPAD_LEFT, 0, 4, NULL }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, 0, 8, NULL },
+	{ RETRO_DEVICE_ID_JOYPAD_A, 0, 0x20, "A" }, { RETRO_DEVICE_ID_JOYPAD_B, 1, 0x20, "B" }, { RETRO_DEVICE_ID_JOYPAD_Y, 2, 0x20, "C" },
+	{ RETRO_DEVICE_ID_JOYPAD_X, 3, 0x20, "Option" }, { RETRO_DEVICE_ID_JOYPAD_START, 0, 0x10, "Pause" },
+	{ RETRO_DEVICE_ID_JOYPAD_L, 1, 1, "*" }, { RETRO_DEVICE_ID_JOYPAD_R, 3, 1, "#" }, { RETRO_DEVICE_ID_JOYPAD_L3, 2, 1, "0" },
+};
+enum { JAGUAR_BUTTONS = sizeof(jaguarButtons) / sizeof(*jaguarButtons) };
+static bool jaguarPads;   // chosen, and the machine has their ports
+
 static bool padHas(unsigned id) {
+	for (int i = 0; jaguarPads && i < JAGUAR_BUTTONS; i++) {
+		if (jaguarButtons[i].id == id) {
+			return true;
+		}
+	}
 	for (int i = 0; i < PAD_BUTTONS; i++) {
 		if (ami.input.pads && padButtons[i].id == id) {
 			return true;
@@ -279,13 +299,21 @@ static bool padHas(unsigned id) {
 static void giveDescriptors(void) {
 	const struct OskPage* const pages[] = { other ? other->page : &keyboardPage, &numberPage };
 	oskUse(pages, oskWanted ? 2 : 0);
-	static struct retro_input_descriptor d[2 * STICK + 2 * PAD_BUTTONS + BUTTONS + 10];
+	static struct retro_input_descriptor d[2 * STICK + 2 * PAD_BUTTONS + 2 * JAGUAR_BUTTONS + BUTTONS + 10];
 	static char names[BUTTONS][24];
 	unsigned n = 0;
 	for (unsigned port = 0; port < 2; port++) {
 		for (int i = 0; i < STICK; i++) {
+			if (jaguarPads && stick[i].line >= AMI_FIRE) {
+				continue;
+			}
 			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, stick[i].id,
 				other && stick[i].line == AMI_FIRE ? other->buttons[0] : other && stick[i].line == AMI_SECOND ? other->buttons[1] : !ami.input.pads ? stick[i].name : stick[i].line == AMI_FIRE ? "Red Button" : stick[i].line == AMI_SECOND ? "Blue Button" : stick[i].name };
+		}
+		for (int i = 0; jaguarPads && i < JAGUAR_BUTTONS; i++) {
+			if (jaguarButtons[i].name) {
+				d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, jaguarButtons[i].id, jaguarButtons[i].name };
+			}
 		}
 		for (int i = 0; ami.input.pads && i < PAD_BUTTONS; i++) {
 			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, padButtons[i].id, padButtons[i].name };
@@ -320,7 +348,8 @@ static void readOptions(void) {
 	optionsRefresh(environ_cb);
 	ami.input.port = optionIs(environ_cb, "arq_m68k_port1", "mouse") ? AMI_PORT_MOUSE :
 		optionIs(environ_cb, "arq_m68k_port1", "joystick") ? AMI_PORT_JOYSTICK : AMI_PORT_AUTO;
-	ami.input.pads = optionIs(environ_cb, "arq_m68k_pads", "cd32") || (ami.model == AMI_CD32 && !optionIs(environ_cb, "arq_m68k_pads", "joystick"));
+	jaguarPads = other && other->jaguarPads && other->jaguarPads() && optionIs(environ_cb, "arq_m68k_pads", "jaguar");
+	ami.input.pads = !other && (optionIs(environ_cb, "arq_m68k_pads", "cd32") || (ami.model == AMI_CD32 && !optionIs(environ_cb, "arq_m68k_pads", "joystick")));
 	stickMouse = !optionIs(environ_cb, "arq_m68k_mouse_stick", "disabled");
 	stickPad = !optionIs(environ_cb, "arq_m68k_left_stick_dpad", "disabled");
 	oskWanted = !optionIs(environ_cb, "arq_m68k_osk", "disabled");
@@ -368,6 +397,11 @@ static void readInput(void) {
 		memset(pads[0], 0, sizeof(pads[0]));
 	}
 	memcpy(held.pads, pads, sizeof(pads));
+	memset(held.jaguar, 0, sizeof(held.jaguar));
+	for (int i = 0; jaguarPads && i < 2 * JAGUAR_BUTTONS; i++) {
+		unsigned const port = (unsigned) i / JAGUAR_BUTTONS, b = (unsigned) i % JAGUAR_BUTTONS;
+		held.jaguar[port][jaguarButtons[b].row] |= pads[port][jaguarButtons[b].id] ? jaguarButtons[b].line : 0;
+	}
 	// Controller 1 is the joystick in port 2, and controller 2 the one in the mouse's
 	for (unsigned port = 0; port < 2; port++) {
 		uint8_t lines = 0;

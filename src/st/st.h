@@ -27,6 +27,9 @@ struct StInput {
 	bool left, right;            // its buttons
 	uint8_t stick[2];            // bits 0 to 3 up, down, left and right, and 7 the button; stick 0 shares the mouse's port
 	bool stick0;                 // a stick is in that port, not the mouse
+	// The Jaguar's pads in the STE's two ports, by the four rows a program asks for: bits 0 to 3 the row's
+	// (up, down, left, right; * 7 4 1; 0 8 5 2; # 9 6 3), 4 pause (the first row's) and 5 A, B, C or option
+	uint8_t pads[2][4];
 };
 
 // A 6850, as far as the ST wires it
@@ -122,6 +125,7 @@ struct St {
 		uint64_t clock, next;    // the 68000's clocks, and when something else next happens
 		uint8_t hbl, vbl;        // the two autovectored interrupts, waiting
 		uint8_t config;          // the memory's
+		uint8_t padRows;         // the STE's ports: a bit for each row asked for, port A's in the low half
 		// The GLUE's and the Shifter's
 		uint64_t lineAt;         // when this line began
 		uint16_t line, lineClocks, at;   // which it is, how long, and how far it's been drawn

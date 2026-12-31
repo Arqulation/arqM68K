@@ -188,4 +188,4 @@ static void* kept(size_t* size) {
 }
 
 const struct Computer sharp = { "an X68000", &disks, &page, { "Button A", "Button B" }, NULL, start, itsHard, hard, 1, stop, reset, insert, blank, drives, run, turning, picture, sound,
-	info, timing, sixty, stateSize, save, load, ram, kept };
+	info, timing, sixty, stateSize, save, load, ram, kept, NULL };

@@ -58,6 +58,11 @@ static void frame(int n) {
 	long const key = at("KEYS", n, 4);
 	st.input.keys[key >> 3 & 15] |= (uint8_t) (key ? 1 << (key & 7) : 0);
 	st.input.stick[1] = (uint8_t) at("STICK", n, 8);
+	// PADS="frame:0x3412...": port A's pad's four rows, a byte each, the first the lowest; port B's has them a row on
+	uint32_t const pads = (uint32_t) at("PADS", n, 8);
+	for (int i = 0; i < 4; i++) {
+		st.input.pads[0][i] = st.input.pads[1][(i + 1) & 3] = (uint8_t) (pads >> i * 8);
+	}
 	st.input.left = at("CLICK", n, 4);
 	long const mouse = at("MOUSE", n, 8) + 5050, down = mouse / 100 - 50;
 	st.input.mouseX = (int) (mouse % 100 - 50), st.input.mouseY = (int) down;

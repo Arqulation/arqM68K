@@ -602,10 +602,26 @@ static bool nothingAt(const struct St* st, uint32_t a, bool upper, bool lower) {
 	}
 }
 
+// The STE's controller ports, with nothing or the Jaguar's pads in them. What a program writes to the low
+// byte of $FF9202 pulls rows low; Atari says only until it's read, but the ways to read a pad known here
+// write for each row anyway
+static uint8_t padGet(const struct St* st, uint32_t a) {
+	uint8_t lines[2] = { 0, 0 };
+	for (int i = 0; i < 8; i++) {
+		lines[i >> 2] |= st->m.padRows >> i & 1 ? st->input.pads[i >> 2][i & 3] : 0;
+	}
+	switch (a) {
+	case 0xFF9201: return (uint8_t) ~(lines[0] >> 4 | (lines[1] >> 4) << 2);
+	case 0xFF9202: return (uint8_t) ~((lines[0] & 15) | lines[1] << 4);
+	case 0xFF9203: return (uint8_t) ~st->m.padRows;
+	default: return 0xFF;
+	}
+}
+
 static uint8_t get(struct St* st, uint32_t a) {
 	struct StState* const m = &st->m;
 	if (a >= 0xFF8900 && a < 0xFF9300) {
-		return a < 0xFF8A00 ? sampleGet(st, a) : a < 0xFF8B00 ? stBlitGet(st, a & 63) : 0xFF;   // (no controllers in the STE's ports)
+		return a < 0xFF8A00 ? sampleGet(st, a) : a < 0xFF8B00 ? stBlitGet(st, a & 63) : padGet(st, a);
 	}
 	if (st->model == ST_STE) {
 		switch (a) {
@@ -651,6 +667,8 @@ static void put(struct St* st, uint32_t a, uint8_t v) {
 			samplePut(st, a, v);
 		} else if (a < 0xFF8B00) {
 			stBlitPut(st, a & 63, v);
+		} else if (a == 0xFF9203) {
+			m->padRows = (uint8_t) ~v;
 		}
 		return;
 	}
