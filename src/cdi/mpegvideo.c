@@ -22,6 +22,8 @@ enum { STREAM_SIZE = 0x60000, CHROMA_WIDTH = CDI_MPEG_WIDTH / 2, CHROMA_HEIGHT =
 enum { CODE_PICTURE = 0x00, CODE_SLICE_FIRST = 0x01, CODE_SLICE_LAST = 0xaf, CODE_SEQUENCE = 0xb3, CODE_END = 0xb7, CODE_GROUP = 0xb8 };
 
 struct Frame {
+	uint32_t timeCode;   // its group's time code
+	uint16_t temporal;   // its temporal reference
 	uint8_t y[CDI_MPEG_WIDTH * CDI_MPEG_HEIGHT];
 	uint8_t cb[CHROMA_WIDTH * CHROMA_HEIGHT], cr[CHROMA_WIDTH * CHROMA_HEIGHT];
 };
@@ -39,6 +41,7 @@ static struct {
 	int8_t past, future, shown;
 	bool haveSequence;
 	uint8_t events;
+	uint32_t timeCode;   // the group's under way: hours, minutes, seconds and pictures, a byte each
 } video;
 
 // The picture and the slice under way: not kept between pictures
@@ -437,6 +440,15 @@ int cdiMpegVideoPicture(void) {
 			video.events |= CDI_MPEG_SEQUENCE;
 		} else if (kind == CODE_GROUP) {
 			video.events |= CDI_MPEG_GROUP;
+			// Its time code (6.2.2.6): a flag, the hours, the minutes, a one, the seconds, the pictures
+			now.data = video.stream;
+			now.at = (code + 1) * 8 + 1;
+			now.end = after * 8;
+			video.timeCode = bits(5) << 24;
+			video.timeCode |= bits(6) << 16;
+			bits(1);
+			video.timeCode |= bits(6) << 8;
+			video.timeCode |= bits(6);
 		} else if (kind == CODE_END) {
 			// The last reference picture is still to be shown
 			video.from = code + 1;
@@ -465,7 +477,7 @@ int cdiMpegVideoPicture(void) {
 	now.data = video.stream;
 	now.at = (picture + 1) * 8;
 	now.end = end * 8;
-	bits(10);   // temporal_reference
+	uint16_t const temporal = (uint16_t) bits(10);
 	now.type = (int) bits(3);
 	bits(16);
 	if (now.type == PICTURE_P || now.type == PICTURE_B) {
@@ -489,6 +501,8 @@ int cdiMpegVideoPicture(void) {
 		if (into > 2) into = video.past >= 0 ? video.past : 0;
 	}
 	now.into = &video.frames[into];
+	now.into->temporal = temporal;
+	now.into->timeCode = video.timeCode;
 	for (uint32_t code = startCode(picture + 1); code && code - 3 < end; code = startCode(code + 1)) {
 		uint8_t const kind = video.stream[code];
 		if (kind < CODE_SLICE_FIRST || kind > CODE_SLICE_LAST) continue;
@@ -519,6 +533,11 @@ bool cdiMpegVideoShown(const uint8_t** y, const uint8_t** cb, const uint8_t** cr
 	*width = video.width;
 	*height = video.height;
 	return true;
+}
+
+void cdiMpegVideoShownTimes(uint32_t* timeCode, int* temporal) {
+	*timeCode = video.shown < 0 ? 0 : video.frames[video.shown].timeCode;
+	*temporal = video.shown < 0 ? 0 : video.frames[video.shown].temporal;
 }
 
 size_t cdiMpegVideoStateSize(void) { return sizeof(video); }

@@ -35,6 +35,9 @@ int cdiMpegVideoPicture(void);
 // The picture to show now, in display order: its luminance, then its two color differences at half the
 // size each way, each row CDI_MPEG_WIDTH (or half of it) apart. false while there is none.
 bool cdiMpegVideoShown(const uint8_t** y, const uint8_t** cb, const uint8_t** cr, int* width, int* height);
+// The shown picture's group's time code (hours, minutes, seconds and pictures, a byte each) and its own
+// temporal reference.
+void cdiMpegVideoShownTimes(uint32_t* timeCode, int* temporal);
 // Pictures a second, by the sequence header, times 1000 (0 before one has come).
 int cdiMpegVideoRate(void);
 size_t cdiMpegVideoStateSize(void);

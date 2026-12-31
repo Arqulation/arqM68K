@@ -164,7 +164,14 @@ static struct Rtos {
 		uint16_t quiet;                          // ticks since any of its stream came from the disc
 		uint16_t map;                            // the map being played
 		uint32_t list, status;                   // the play control list or the map in memory, and the ASY block
+		bool stamped;                            // a time stamp of its stream has come since the play began
+		int64_t stamp;                           // the first one, and
+		uint32_t units;                          // the pictures or samples presented since
+		uint32_t header;                         // the sound's last frame header
 	} movie[2];
+	// The decoders' system clock, in 90,000ths of a second, set by the packs as they come from the disc
+	int64_t movieClock, movieReference;
+	bool movieClocked;
 	struct Sounding sounding, soundNext;
 	int64_t soundAt;
 	struct { uint32_t routine, storage; } services[256];   // F$SSvc's: a program's own routines for calls
@@ -207,7 +214,7 @@ static const char* const callNames[256] = {
 // The error codes used (the manual's appendix of them)
 enum {
 	E_PthFul = 200, E_BPNum = 201, E_BMode = 203, E_BMID = 205, E_MemFul = 207, E_UnkSvc = 208, E_BPAddr = 210, E_EOF = 211, E_PNNF = 216, E_CEF = 218, E_Write = 245,
-	E_MNF = 221, E_Abort = 0x060a, E_KwnMod = 231, E_EvntID = 167, E_EvNF = 168, E_EvBusy = 169, E_IPrcID = 224, E_NoChld = 226, E_ITrap = 227, E_PrcFul = 229, E_BNam = 235, E_NotRdy = 246, E_DevBsy = 250,
+	E_MNF = 221, E_Abort = 0x060a, E_NoPlay = 0x0609, E_KwnMod = 231, E_EvntID = 167, E_EvNF = 168, E_EvBusy = 169, E_IPrcID = 224, E_NoChld = 226, E_ITrap = 227, E_PrcFul = 229, E_BNam = 235, E_NotRdy = 246, E_DevBsy = 250,
 };
 
 enum { D0, D1, D2, D3, D4, D5, D6, D7, A0, A1, A2, A3, A4, A5, A6, A7 };
@@ -1203,10 +1210,34 @@ enum {
 };
 enum { MOVIE_VIDEO, MOVIE_SOUND };
 // The descriptors' fields the two kinds share (Figures IX.8.6 and IX.8.15), the video's, and the sound's
-enum { MD_Id = 0, MD_Type = 2, MD_Stream = 4, MD_ImgSz = 18, MD_DecWin = 22, MD_DecOff = 26, MD_ScrOrg = 30, MD_ScrOff = 34, MD_BCol = 38, MD_PicRt = 52, MD_At_LL = 18 };
+enum { MD_Id = 0, MD_Type = 2, MD_Stream = 4, MD_ImgSz = 18, MD_DecWin = 22, MD_DecOff = 26, MD_ScrOrg = 30, MD_ScrOff = 34, MD_BCol = 38, MD_Speed = 42, MD_TimeCd = 46, MD_TmpRef = 50, MD_PicRt = 52, MD_LCntr = 16, MD_At_LL = 18 };
+// What MV_Status and MA_Status fill in (Figures IX.8.8 and IX.8.16)
+enum { MVS_LCntr = 0, MVS_CurAdr = 2, MVS_Speed = 6, MVS_ImgSz = 10, MVS_TimeCd = 14, MVS_TmpRef = 18, MVS_Stream = 20, MVS_PicRt = 22, MVS_DSC = 24, MVS_SIZE = 32 };
+enum { MAS_Stream = 0, MAS_Att = 2, MAS_Head = 6, MAS_CurAdr = 10, MAS_DSC = 14, MAS_SIZE = 32 };
 enum { ASY_Stat = 0, ASY_Sig = 2 };
 
 static struct Process* movieOwner(const struct Movie* m);
+
+// The time stamps are 33 bits of a clock of 90,000 a second (the Green Book's IX.4.3.1.2): how far one is
+// past another, around the clock's end
+enum { STAMPS_A_SECOND = 90000 };
+static int64_t movieGap(int64_t stamp, int64_t from) {
+	return (int64_t) ((uint64_t) (stamp - from) << 31) >> 31;
+}
+
+static int64_t stampAt(const uint8_t* bytes) {
+	return (int64_t) (bytes[0] >> 1 & 7) << 30 | (int64_t) bytes[1] << 22 | (int64_t) (bytes[2] >> 1) << 15 | (int64_t) bytes[3] << 7 | bytes[4] >> 1;
+}
+
+// The time stamp of a play's next picture or its next sample: the first one its stream gave, and what
+// has been presented since. Guess: no stamp after the first is looked at, so a stream with a part missing
+// would be out of step from there on.
+static int64_t movieStamp(int kind) {
+	const struct Movie* const m = &os.movie[kind];
+	if (kind == MOVIE_SOUND) return m->stamp + (int64_t) m->units * STAMPS_A_SECOND / 44100;
+	int const rate = cdiMpegVideoRate();
+	return m->stamp + (int64_t) m->units * STAMPS_A_SECOND * 1000 / (rate ? rate : 30000);
+}
 static uint32_t movieMap(int kind, uint32_t id) {
 	return id >= 1 && id <= MAX_MOVIE_MAPS ? os.movie[kind].descriptor[id - 1] : 0;
 }
@@ -1237,6 +1268,39 @@ static int movieGet(uint32_t code) {
 		if (!movieMap(kind, d2)) return -1;   // E$UnID, whose number no manual here gives
 		cdiSetReg(A0, movieMap(kind, d2));
 		return 0;
+	// The map being played, and when a block is given the play's state in it. Until the decoder has
+	// presented something its fields are all ones; a play from the disc has no address in a map. The
+	// clock is given without its two lowest bits.
+	case MV_Status:
+	case MA_Status: {
+		if (!m->playing) return E_NoPlay;
+		uint32_t const block = cdiReg(A0), map = movieMap(kind, m->map);
+		cdiSetReg(D0, (cdiReg(D0) & 0xffff0000) | m->map);
+		if (!block || !map) return 0;
+		bool const begun = kind == MOVIE_SOUND ? m->started : m->units != 0;
+		uint32_t const clock = os.movieClocked ? (uint32_t) (os.movieClock >> 2) & 0x7fffffff : 0xffffffff;
+		if (kind == MOVIE_SOUND) {
+			for (uint32_t n = 0; n < MAS_SIZE; n += 2) cdiWrite16(block + n, 0);
+			cdiWrite16(block + MAS_Stream, begun ? cdiRead16(map + MD_Stream) : 0xffff);
+			cdiWrite32(block + MAS_Att, cdiRead32(map + MD_At_LL));
+			// The header as Figure IX.8.17 has it: all of it below its twelve one bits
+			cdiWrite32(block + MAS_Head, begun ? m->header & 0xfffff : 0xffffffff);
+			cdiWrite32(block + MAS_DSC, begun ? clock : 0xffffffff);
+			return 0;
+		}
+		for (uint32_t n = MVS_Speed; n < MVS_SIZE; n += 2) cdiWrite16(block + n, begun ? 0 : 0xffff);
+		cdiWrite16(block + MVS_LCntr, cdiRead16(map + MD_LCntr));
+		cdiWrite32(block + MVS_CurAdr, 0);
+		if (!begun) return 0;
+		cdiWrite32(block + MVS_Speed, cdiRead32(map + MD_Speed));
+		cdiWrite32(block + MVS_ImgSz, cdiRead32(map + MD_ImgSz));
+		cdiWrite32(block + MVS_TimeCd, cdiRead32(map + MD_TimeCd));
+		cdiWrite16(block + MVS_TmpRef, cdiRead16(map + MD_TmpRef));
+		cdiWrite16(block + MVS_Stream, cdiRead16(map + MD_Stream));
+		cdiWrite8(block + MVS_PicRt, cdiRead8(map + MD_PicRt));
+		cdiWrite32(block + MVS_DSC, clock);
+		return 0;
+	}
 	}
 	return -1;
 }
@@ -1303,6 +1367,9 @@ static int movieSet(uint32_t code) {
 		m->due = 0;
 		m->started = m->starved = m->ending = false;
 		m->quiet = 0;
+		m->stamped = false;
+		m->units = 0;
+		if (!os.movie[!kind].playing) os.movieClocked = false;
 		if (kind == MOVIE_SOUND) {
 			cdiMpegSoundFlush();
 			cdiSoundMpegAttenuation(cdiRead32(map + MD_At_LL));
@@ -1315,6 +1382,8 @@ static int movieSet(uint32_t code) {
 		return 0;
 	case MV_Continue:
 	case MA_Continue:
+		// Guess: what was waiting is presented from now on, not caught up with
+		if (m->paused && m->stamped) m->stamp = movieGap(os.movieClock, movieStamp(kind)) + m->stamp;
 		m->paused = false;
 		return 0;
 	case MV_Abort:
@@ -1366,6 +1435,8 @@ static bool movieTakes(uint32_t pcl) {
 // 11172-1's, which isn't among the manuals here: it is written as it is widely known.)
 static void moviePack(int kind, const uint8_t* data, uint32_t size, uint32_t stream) {
 	if (size < 12 || data[0] || data[1] || data[2] != 1 || data[3] != 0xba) return;
+	// The pack's clock reference: the clock's time as the pack comes
+	os.movieReference = stampAt(data + 4);
 	for (uint32_t at = 12; at + 6 <= size;) {
 		if (data[at] || data[at + 1] || data[at + 2] != 1) break;
 		uint32_t const id = data[at + 3], end = at + 6 + ((uint32_t) data[at + 4] << 8 | data[at + 5]);
@@ -1374,6 +1445,12 @@ static void moviePack(int kind, const uint8_t* data, uint32_t size, uint32_t str
 		if (id >= 0xc0 && id <= 0xef) {
 			while (from < end && data[from] == 0xff) from++;
 			if (from < end && data[from] >> 6 == 1) from += 2;
+			bool const mine = id == (kind == MOVIE_VIDEO ? 0xe0 + (stream & 15) : 0xc0 + (stream & 31));
+			if (mine && !os.movie[kind].stamped && from + 5 <= end && data[from] >> 5 == 1) {
+				os.movie[kind].stamped = true;
+				os.movie[kind].stamp = stampAt(data + from);
+				os.movie[kind].units = 0;
+			}
 			if (from < end && data[from] >> 4 == 2) from += 5;
 			else if (from < end && data[from] >> 4 == 3) from += 10;
 			else from++;
@@ -1390,6 +1467,12 @@ static void moviePack(int kind, const uint8_t* data, uint32_t size, uint32_t str
 // decoder, its signal is sent, and the play goes on to the list after it. Guesses: an emptied list
 // is left with nothing counted and not full, for the disc to fill again; and a buffer waits, full, while
 // the decoder has no room for it.
+//
+// The decoders' clock is set by the last pack of a buffer, which has only just come from the disc: "the
+// play function that first receives data from the disc will supply synchronization information for the
+// other" (IX.4.6.2.2). After that it runs by itself, and is set again only when a pack's reference is
+// more than half a second from it, as another stream's is; the stamps are then taken anew. Guess: the
+// half second, and that what the decoders still held of the stream before is presented by the new stamps.
 static void movieDrain(void) {
 	for (int kind = 0; kind < 2; kind++) {
 		struct Movie* const m = &os.movie[kind];
@@ -1400,6 +1483,16 @@ static void movieDrain(void) {
 			if (kind == MOVIE_VIDEO && cdiMpegVideoWaiting() + count > 0x58000) break;
 			if (buffer < CDI_RAM_SIZE && count <= CDI_RAM_SIZE - buffer) {
 				for (uint32_t at = 0; at + 2324 <= count; at += 2324) moviePack(kind, cdiRam + buffer + at, 2324, cdiRead16(map + MD_Stream));
+				int64_t const gap = movieGap(os.movieReference, os.movieClock);
+				if (count >= 2324 && (!os.movieClocked || gap > STAMPS_A_SECOND / 2 || gap < -STAMPS_A_SECOND / 2)) {
+					if (os.movieClocked) {
+						for (int other = 0; other < 2; other++) {
+							if (os.movie[other].stamped && os.movie[other].units) os.movie[other].stamped = false;
+						}
+					}
+					os.movieClock = os.movieReference;
+					os.movieClocked = true;
+				}
 			}
 			cdiWrite32(m->list + PCL_Cnt, 0);
 			cdiWrite8(m->list + PCL_Ctrl, cdiRead8(m->list + PCL_Ctrl) & ~1u);
@@ -1414,47 +1507,83 @@ static void movieDrain(void) {
 // IX.8.10), and a signal when any of them is one it asked for (MV_Trigger): the five bits it chose, over
 // the events' own bits.
 enum { EVENT_PICTURE = 2, EVENT_GROUP = 4, EVENT_SEQUENCE = 8, EVENT_LAST = 16, EVENT_END = 128, EVENT_UNDERFLOW = 256, EVENT_NEW = 512 };
-// The sound's (Figure IX.8.14): no data left to decode, and decoding begun
-enum { SOUND_EVENT_UNDERFLOW = 8, SOUND_EVENT_DECODING = 16, SOUND_QUIET = 50 };
+// The sound's (Figure IX.8.14): a frame header that isn't the one before's, no data left to decode, and
+// decoding begun
+enum { SOUND_EVENT_UPDATED = 4, SOUND_EVENT_UNDERFLOW = 8, SOUND_EVENT_DECODING = 16, SOUND_QUIET = 50 };
 static void movieEvents(struct Movie* m, uint32_t events) {
 	if (m->status) cdiWrite16(m->status + ASY_Stat, (cdiRead16(m->status + ASY_Stat) & 0x8001) | events);
 	uint32_t const asked = events & m->events & 0x7fe;
 	if (asked && m->events >> 11 && movieOwner(m) && alive(movieOwner(m))) systemSend(movieOwner(m), (m->events & 0xf800u) | asked);
 }
 
-// A field has gone by: the video decoder shows its next picture when one is due by the stream's picture
-// rate, and says what came with it.
+// A field has gone by: the video decoder shows its next picture when the clock has come to its time stamp:
+// "decoding starts after a certain start-up delay. The length of this delay depends on the time required
+// for the decoder system clock to reach the Time Stamp value" (IX.4.6.2.2). A stream that has given no
+// stamp is shown by its picture rate alone. Each picture's events are told as it is shown.
 static void movieField(void) {
 	movieDrain();
 	struct Movie* const m = &os.movie[MOVIE_VIDEO];
 	if (!m->playing || m->paused) return;
-	int const rate = cdiMpegVideoRate();
-	m->due += rate ? (uint32_t) rate : 30000;
-	if (m->due < CDI_FIELDS_A_SECOND * 1000) return;
-	m->due -= CDI_FIELDS_A_SECOND * 1000;
-	int const came = cdiMpegVideoPicture();
-	uint32_t events = 0;
-	if (came & CDI_MPEG_PICTURE) events |= EVENT_PICTURE;
-	if (came & CDI_MPEG_GROUP) events |= EVENT_GROUP;
-	if (came & CDI_MPEG_SEQUENCE) events |= EVENT_SEQUENCE;
-	// The picture shown after the sequence's end is its last one. Guess: that is told with the end itself
-	if (came & CDI_MPEG_END) events |= EVENT_END | EVENT_LAST;
-	if (came & CDI_MPEG_NEW_SIZE) events |= EVENT_NEW;
-	if (events) movieEvents(m, events);
+	if (!m->stamped) {
+		int const rate = cdiMpegVideoRate();
+		m->due += rate ? (uint32_t) rate : 30000;
+		if (m->due < CDI_FIELDS_A_SECOND * 1000) return;
+		m->due -= CDI_FIELDS_A_SECOND * 1000;
+	}
+	// Pictures that are late, as after the disc kept the decoder waiting, are gone through quickly. Guess:
+	// up to three in a field.
+	for (int n = 0; n < 3; n++) {
+		// Within half a field of its time
+		if (m->stamped && movieGap(movieStamp(MOVIE_VIDEO), os.movieClock) > STAMPS_A_SECOND / CDI_FIELDS_A_SECOND / 2) break;
+		int const came = cdiMpegVideoPicture();
+		uint32_t events = 0;
+		if (came & CDI_MPEG_PICTURE) events |= EVENT_PICTURE;
+		if (came & CDI_MPEG_GROUP) events |= EVENT_GROUP;
+		if (came & CDI_MPEG_SEQUENCE) events |= EVENT_SEQUENCE;
+		// The picture shown after the sequence's end is its last one. Guess: that is told with the end itself
+		if (came & CDI_MPEG_END) events |= EVENT_END | EVENT_LAST;
+		if (came & CDI_MPEG_NEW_SIZE) events |= EVENT_NEW;
+		// The descriptor has what the stream says of the picture shown (IX.8.2.3.3.1): its time code and
+		// temporal reference, and when a sequence header has changed them the size and the picture rate.
+		// Guess: the size is in the screen's coordinates as the window's is, two to a pixel each way.
+		uint32_t const map = movieMap(MOVIE_VIDEO, m->map);
+		if (map && came & CDI_MPEG_PICTURE) {
+			const uint8_t *y, *cb, *cr;
+			int width, height, temporal;
+			uint32_t timeCode;
+			cdiMpegVideoShownTimes(&timeCode, &temporal);
+			cdiWrite32(map + MD_TimeCd, timeCode);
+			cdiWrite16(map + MD_TmpRef, (uint32_t) temporal);
+			if (came & CDI_MPEG_NEW_SIZE && cdiMpegVideoShown(&y, &cb, &cr, &width, &height)) {
+				cdiWrite32(map + MD_ImgSz, (uint32_t) width * 2 << 16 | (uint32_t) height * 2);
+				cdiWrite8(map + MD_PicRt, (uint32_t) cdiMpegVideoRate() / 1000);
+			}
+		}
+		if (events) movieEvents(m, events);
+		if (!(came & CDI_MPEG_PICTURE) || !m->stamped) break;
+		m->units++;
+	}
 	movieDrain();
 }
 
 // A tick has gone by: the sound decoder keeps a little decoded sound ahead of what is heard, and says
 // when it begins and when it has nothing left to decode.
 static void movieSound(void) {
+	os.movieClock += STAMPS_A_SECOND / 100;
 	struct Movie* const m = &os.movie[MOVIE_SOUND];
 	if (!m->playing || m->paused) return;
 	if (m->quiet < 0xffff) m->quiet++;
 	static int16_t pairs[CDI_MPEG_SOUND_FRAME * 2];
 	while (cdiSoundMpegWaiting() < CDI_MPEG_SOUND_FRAME * 2) {
+		// A frame's first sample is heard after the samples waiting before it, and that is to be at its time
+		// stamp: so a frame waits in the decoder for the clock, and one that is more than a frame late is
+		// decoded and not heard
+		int64_t const early = m->stamped ? movieGap(movieStamp(MOVIE_SOUND), os.movieClock) - (int64_t) cdiSoundMpegWaiting() * STAMPS_A_SECOND / 44100 : 0;
+		if (early > STAMPS_A_SECOND / 200) return;
 		int rate;
 		uint32_t header;
-		if (!cdiMpegSoundFrame(pairs, &rate, &header)) {
+		int const count = cdiMpegSoundFrame(pairs, &rate, &header);
+		if (!count) {
 			// The stream comes from the disc a buffer at a time, and the decoder here doesn't wait as its time
 			// stamps would have it wait: so it is out of data only when none has come for half a second
 			if (m->started && !m->starved && !cdiSoundMpegWaiting() && m->quiet >= SOUND_QUIET) {
@@ -1463,12 +1592,16 @@ static void movieSound(void) {
 			}
 			return;
 		}
-		cdiSoundMpeg(pairs, CDI_MPEG_SOUND_FRAME);
+		if (m->stamped) m->units += (uint32_t) count;
+		if (early < -(int64_t) count * STAMPS_A_SECOND / 44100) continue;
+		cdiSoundMpeg(pairs, count);
+		// Its header is kept for MA_Status, and a change in it told (all but the padding, which comes and goes)
+		uint32_t events = !m->started || (header ^ m->header) & ~0x200u ? SOUND_EVENT_UPDATED : 0;
+		if (!m->started) events |= SOUND_EVENT_DECODING;
+		m->header = header;
 		m->starved = false;
-		if (!m->started) {
-			m->started = true;
-			movieEvents(m, SOUND_EVENT_DECODING);
-		}
+		m->started = true;
+		if (events) movieEvents(m, events);
 	}
 }
 

@@ -93,9 +93,9 @@ int main(int argc, char** argv) {
 					cdiMpegSoundData(data + from, (size_t) (end - from));
 					static int16_t pairs[CDI_MPEG_SOUND_FRAME * 2];
 					uint32_t header;
-					while (cdiMpegSoundFrame(pairs, &soundRate, &header)) {
+					for (int count; (count = cdiMpegSoundFrame(pairs, &soundRate, &header)) != 0;) {
 						frames++;
-						for (int i = 0; decoded && i < CDI_MPEG_SOUND_FRAME * 2; i++) {
+						for (int i = 0; decoded && i < count * 2; i++) {
 							fputc(pairs[i] & 255, decoded);
 							fputc(pairs[i] >> 8 & 255, decoded);
 						}
