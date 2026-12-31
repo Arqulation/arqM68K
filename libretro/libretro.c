@@ -1166,23 +1166,37 @@ void retro_reset(void) {
 }
 
 static size_t machineStateSize(void) { return other ? other->stateSize() : amiStateSize(&ami); }
-size_t retro_serialize_size(void) { return loaded ? machineStateSize() + OSK_STATE_SIZE + disksStateSize() : 0; }
+static size_t statePartsSize(void) { return machineStateSize() + OSK_STATE_SIZE + disksStateSize(); }
+
+// An interlaced picture's lines come from two frames, so the Amiga's state has the picture too, last of all: all zero when it isn't
+// interlaced. A state from before it did loads without: the lines of the other frame are then old ones for a frame.
+static size_t statePictureSize(void) { return other ? 0 : sizeof(ami.picture); }
+static bool interlaced(void) { return ami.m.chips.con0 & 4; }
+size_t retro_serialize_size(void) { return loaded ? statePartsSize() + statePictureSize() : 0; }
 
 bool retro_serialize(void* data, size_t size) {
 	if (!loaded || size < retro_serialize_size() || !(other ? other->save(data) : amiSaveState(&ami, data))) {
 		return false;
 	}
 	oskSave((uint8_t*) data + machineStateSize());
+	if (!other && interlaced()) {
+		memcpy((uint8_t*) data + statePartsSize(), ami.picture, sizeof(ami.picture));
+	} else {
+		memset((uint8_t*) data + statePartsSize(), 0, statePictureSize());
+	}
 	return disksSave((uint8_t*) data + machineStateSize() + OSK_STATE_SIZE);
 }
 
 bool retro_unserialize(const void* data, size_t size) {
 	// (The disks first: the machine's part has a place on the one that's in)
-	if (!loaded || size < retro_serialize_size() ||
+	if (!loaded || size < statePartsSize() ||
 		!disksLoad((const uint8_t*) data + machineStateSize() + OSK_STATE_SIZE, disksStateSize()) || !(other ? other->load(data, machineStateSize()) : amiLoadState(&ami, data, machineStateSize()))) {
 		return false;
 	}
 	oskLoad((const uint8_t*) data + machineStateSize(), OSK_STATE_SIZE);
+	if (!other && interlaced() && size >= retro_serialize_size()) {
+		memcpy(ami.picture, (const uint8_t*) data + statePartsSize(), sizeof(ami.picture));
+	}
 	return true;
 }
 
