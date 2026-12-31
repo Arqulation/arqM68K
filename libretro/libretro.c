@@ -837,7 +837,9 @@ static void chooseModel(const struct retro_game_info* game) {
 	}
 	enum AmiModel const model = (enum AmiModel) needs.model;
 	if (model != AMI_A500 && !findRom(amiModels[model].roms, useRom)) {
-		logger(RETRO_LOG_WARN, "arqM68K: this game needs the %s, whose %s isn't in the system folder\n", amiModels[model].name, romNames[model]);
+		if (logger) {
+			logger(RETRO_LOG_WARN, "arqM68K: this game needs the %s, whose %s isn't in the system folder\n", amiModels[model].name, romNames[model]);
+		}
 		needs = (struct Machine) { .model = AMI_A500 };
 	}
 	ami.model = automatic("arq_m68k_model") ? (enum AmiModel) needs.model : AMI_A500;
@@ -846,7 +848,7 @@ static void chooseModel(const struct retro_game_info* game) {
 			ami.model = (enum AmiModel) i;
 		}
 	}
-	if (needs.crc) {
+	if (needs.crc && logger) {
 		logger(RETRO_LOG_INFO, "arqM68K: a game known to need the %s%s%s\n", amiModels[needs.model].name,
 			needs.unexpanded ? " without its memory expansion" : "", needs.ntsc ? " at 60 Hz" : "");
 	}
