@@ -131,6 +131,7 @@ static uint32_t find(const struct AmiHard* h, uint32_t folder, const char* name,
 }
 
 static uint32_t enter(struct AmiHard* h, uint32_t folder, const char* name, unsigned length, int32_t kind) {
+	h->entries++;
 	uint32_t const n = give(h);
 	if (!n) {
 		return 0;
@@ -235,6 +236,11 @@ static void sumAll(struct AmiHard* h, uint32_t n) {
 }
 
 void hardFinish(struct AmiHard* h) {
+	// The file system's buffers: 30, as usual, are so few for thousands of files that it reads their headers over and over
+	if (h->entries > 2000) {
+		put(h->data + SECTOR, 32 + 11, 4000);
+		sum(h->data + SECTOR, 2, 64);
+	}
 	uint32_t const maps = (h->blocks - 2 + MAPPED - 1) / MAPPED;
 	uint8_t* const root = block(h, h->root);
 	uint32_t list = h->root;

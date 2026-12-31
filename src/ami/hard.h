@@ -15,6 +15,7 @@ struct AmiHard {
 	uint32_t sectors;
 	uint32_t volume, blocks, root, next;   // where the partition starts, its size, its root and the next block to give out
 	bool full;                     // something didn't fit
+	uint32_t entries;              // the files and folders on it
 };
 
 // With so many bytes free for files (their own blocks beside them): false when there's no memory
