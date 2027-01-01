@@ -2773,7 +2773,8 @@ static void writeRegister(struct Ami* a, uint32_t reg, uint16_t data, uint64_t s
 		return;
 	}
 	if (reg >= 0x110 && aga(a)) {
-		c->lisa.planes[(reg - 0x110) >> 1 & 7] = data * UINT64_C(0x0001000100010001);
+		// (As many times as a fetch has words: once in vAmigaTS's bpl0dat1 to 4)
+		c->lisa.planes[(reg - 0x110) >> 1 & 7] = data * UINT64_C(0x0001000100010001) & ~UINT64_C(0) << (64 - 16 * fetchWords(c->lisa.fmode));
 	}
 	if (reg >= 0x110) {
 		if (reg < 0x11C) {
