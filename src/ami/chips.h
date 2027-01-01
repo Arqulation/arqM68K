@@ -86,6 +86,7 @@ struct AmiChips {
 	uint16_t windowStart, windowStop, fetchStart, fetchStop;
 	uint16_t windowHigh;             // ECS: the window's high bits, or those it has without them
 	uint8_t windowOpen, fetching, fetchLast, fetchAt;
+	int16_t moduloWas;               // the modulo the next clock's fetch still adds, with bit 0 set, or 0
 	uint32_t copStart[2], copPointer;
 	uint16_t copWord[2];
 	uint8_t copState, copDanger, copSkip;

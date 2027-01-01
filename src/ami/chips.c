@@ -1925,22 +1925,25 @@ static unsigned planeStep(const struct Ami* a, struct PlaneState* f, uint32_t h)
 	return plane | (last ? PLANE_LAST : 0);
 }
 
+// Which modulo a plane adds: the odd planes' or the even ones'. (FMODE's bit 14: it's by the line, for lines doubled)
+static unsigned planeModulo(const struct AmiChips* c, unsigned plane) {
+	return c->lisa.fmode & 0x4000 ? (c->v ^ c->windowStart >> 8) & 1 : !(plane & 1);
+}
+
 static void planeFetch(struct Ami* a, unsigned slot) {
 	struct AmiChips* const c = &a->m.chips;
 	unsigned const plane = slot & 15;
 	uint32_t* const p = &c->planePointer[plane - 1];
-	bool second = !(plane & 1);
 	if (aga(a)) {
 		c->lisa.planes[plane - 1] = fetchWide(a, *p, c->lisa.fmode);
 		*p += 2 * fetchWords(c->lisa.fmode);
-		// (FMODE's bit 14: the modulo is by the line, for lines doubled, not by the plane)
-		second = c->lisa.fmode & 0x4000 ? (c->v ^ c->windowStart >> 8) & 1 : second;
 	} else {
 		c->planes[plane - 1] = fetch(a, *p);
 		*p += 2;
 	}
 	if (slot & PLANE_LAST) {
-		*p += (uint32_t) (int32_t) c->planeModulo[second];
+		*p += (uint32_t) (int32_t) (c->moduloWas ? c->moduloWas & ~1 : c->planeModulo[planeModulo(c, plane)]);
+		c->moduloWas = 0;
 	}
 	if (plane == 1) {
 		planesFetched(a);
@@ -3058,8 +3061,16 @@ static void writeRegister(struct Ami* a, uint32_t reg, uint16_t data, uint64_t s
 			deniseLate(a, reg, data);
 		}
 		break;
-	case 0x108: c->planeModulo[0] = (int16_t) (data & 0xFFFE); break;
-	case 0x10A: c->planeModulo[1] = (int16_t) (data & 0xFFFE); break;
+	case 0x108:
+	case 0x10A: {
+		// (In the clock before a line's last fetch it's too late for that one: vAmigaTS's bplmod2 to 6)
+		unsigned const n = reg >> 1 & 1;
+		struct PlaneState f = { c->fetching, c->fetchLast, c->fetchAt };
+		unsigned const next = c->drawTo < AMI_LINE_CLOCKS ? planeStep(a, &f, c->drawTo) : 0;
+		c->moduloWas = next & PLANE_LAST && planeModulo(c, next & 15) == n ? (int16_t) (c->planeModulo[n] | 1) : 0;
+		c->planeModulo[n] = (int16_t) (data & 0xFFFE);
+		break;
+	}
 	}
 }
 
