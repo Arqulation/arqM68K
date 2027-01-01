@@ -58,7 +58,7 @@ enum { FAST_CLOCKS = 5 };  // (a guess, for memory of 80 ns with Ramsey. Not mea
 #define ROM_CLOCKS (machine->model == AMI_A3000 ? 8 : 6)
 #else
 enum { FAST_CLOCKS = 3 };  // (memory of 32 bits that never has it wait)
-#define ROM_CLOCKS 6       // (a guess: with Gayle's waits. Not measured)
+#define ROM_CLOCKS 3       // (Commodore's functional specification of the A1200: 32 bits, 120 ns and no waits at 14 MHz. The CD32's is taken to be the same)
 #endif
 
 // Within a longword
