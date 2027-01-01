@@ -114,8 +114,10 @@ struct AmiChips {
 	int32_t heard[2], heardClocks;   // since the last sample
 	uint32_t samplePhase;
 	uint16_t potgo, serper, serdat;
+	uint8_t potX[2];                 // the counters of the ports' two proportional pins, and below potY
 	uint32_t serialLeft;             // the colour clocks its shift register is busy for
 	uint8_t serialFull, serialWait, serialTold;   // whether serdat is still to go there, was just written, and just went
+	uint8_t potWait;                 // the lines until they count in earnest
 	uint32_t diskPointer;
 	uint16_t diskLength, diskSync, diskShift, diskByte, diskWords[4];
 	uint8_t diskBits, diskWaiting, diskCount, diskOn;   // waiting: for the sync word; count: words held
@@ -135,6 +137,7 @@ struct AmiChips {
 	uint8_t padAt[2];                // how many of its buttons a CD32 pad has sent
 	uint8_t stick;                   // port 1 has a joystick in it, not the mouse
 	uint8_t spritesAt, spritesWere;  // the colour clock of this line DMACON was last written in, and the sprites' DMA until it gets to them
+	uint8_t potY[2], potPins;        // pins, two bits a port: those that count, and from bit 4 those without a charge since a start
 	uint64_t ciaCheck, ciaAt;        // when the CIAs need looking at, and the E cycles they've run
 };
 

@@ -2336,6 +2336,34 @@ static bool blitSlot(struct Ami* a, bool taken) {
 // When the CIAs' event counters go up: a line's, and a field's whose sync ends with a line's or half a line on
 enum { TOD_LINE = 82, TOD_WHOLE = TOD_LINE - 17, TOD_HALF = TOD_LINE + 97 };
 
+// A start empties the capacitors of the proportional pins and has each pin's counter count the lines until its own is
+// charged again: for eight lines, and then from 0 once more. Only what's plugged in charges one, or POTGO if it drives
+// the pin high, and without that they go on and around (the Hardware Manual's chapter 8, and vAmigaTS's pot0dat1 to 6,
+// potgo1 to 4, stop1 and 2, and cmp0hi to cmp1lo)
+enum { POT_LINES = 8 };
+static unsigned potHigh(const struct AmiChips* c) {
+	unsigned const high = c->potgo & c->potgo >> 1 & 0x5500;
+	return (high >> 8 & 1) | (high >> 9 & 2) | (high >> 10 & 4) | (high >> 11 & 8);
+}
+static void potWrite(struct AmiChips* c, uint16_t data) {
+	c->potgo = data;
+	if (data & 1) {
+		c->potX[0] = c->potX[1] = c->potY[0] = c->potY[1] = 0;
+		c->potWait = POT_LINES;
+		c->potPins = 0xFF;
+	}
+	c->potPins &= (uint8_t) ~(potHigh(c) * 0x11);
+}
+static void potLine(struct AmiChips* c) {
+	bool const again = c->potWait && !--c->potWait;
+	for (unsigned i = 0; i < 4; i++) {
+		if (c->potPins >> i & 1) {
+			uint8_t* const count = i & 1 ? &c->potY[i >> 1] : &c->potX[i >> 1];
+			*count = again ? 0 : (uint8_t) (*count + 1);
+		}
+	}
+}
+
 static void lineStart(struct Ami* a) {
 	struct AmiChips* const c = &a->m.chips;
 	denise(a);
@@ -2343,6 +2371,7 @@ static void lineStart(struct Ami* a) {
 	c->h = c->drawTo = 0;
 	c->spritesAt = 0;
 	c->drawn = 0;
+	potLine(c);
 	if (++c->v >= c->fieldLines + 256u) {
 		c->v = 0;
 		c->longField = c->con0 & 4 ? !c->longField : c->longField;
@@ -2739,9 +2768,11 @@ uint16_t chipsRead(struct Ami* a, uint32_t reg) {
 		return v | 0x8000;
 	}
 	case 0x010: return c->adkcon;
-	case 0x012: case 0x014: return 0;
-	case 0x016: {   // a pin that isn't driven is pulled up, and a button pulls it down
-		uint16_t pins = (uint16_t) ((c->potgo | ~c->potgo >> 1) & 0x5500);
+	case 0x012: case 0x014: return (uint16_t) (c->potY[reg >> 2 & 1] << 8 | c->potX[reg >> 2 & 1]);
+	case 0x016: {   // a pin that isn't driven keeps its charge, if it has one, and a button takes it
+		unsigned const empty = c->potPins >> 4;
+		uint16_t const held = (uint16_t) ~((empty & 1) << 8 | (empty & 2) << 9 | (empty & 4) << 10 | (empty & 8) << 11), driven = c->potgo >> 1;
+		uint16_t pins = (uint16_t) (((driven & c->potgo) | (~driven & held)) & 0x5500);
 		for (int i = 0; i < 2; i++) {
 			bool const second = padSends(a, i) ? padLow(a, i) : a->input.lines[i] & AMI_SECOND;
 			pins &= (uint16_t) ~((second ? 0x400 : 0) << 4 * i | (a->input.lines[i] & AMI_THIRD ? 0x100 : 0) << 4 * i);
@@ -2890,7 +2921,7 @@ static void writeRegister(struct Ami* a, uint32_t reg, uint16_t data, uint64_t s
 	case 0x030: soundChange(a); c->serdat = data; c->serialFull = 1; c->serialWait = 1; break;
 	case 0x032: c->serper = data; break;
 	case 0x034:
-		c->potgo = data;
+		potWrite(c, data);
 		for (int i = 0; i < 2; i++) {
 			c->padAt[i] = padSends(a, i) ? c->padAt[i] : 0;
 		}
