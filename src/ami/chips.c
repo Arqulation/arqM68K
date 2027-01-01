@@ -1646,6 +1646,13 @@ static void deniseStart(struct Ami* a) {
 	}
 }
 
+// A window from 0 or 1, left of where a line starts, opens between two fields, where Denise's count isn't started again by
+// every line (vAmigaTS's diw10 on an A500. There's no photo of an ECS's Denise or Lisa, which are left as they were)
+static void windowBetween(struct Ami* a) {
+	struct AmiChips* const c = &a->m.chips;
+	c->windowOn = !c->v && !ecs(a) && c->windowOpens < 2 ? 1 : c->windowOn;
+}
+
 static uint32_t behindDo(struct Ami* a, uint32_t at) {
 	struct AmiChips* const c = &a->m.chips;
 	uint64_t const head = behind.words[at++ % TELL_WORDS], data = behind.words[at++ % TELL_WORDS];
@@ -1654,7 +1661,13 @@ static uint32_t behindDo(struct Ami* a, uint32_t at) {
 	deniseDraw(a);
 	switch (head & 0xFF) {
 	case TELL_LINE: c->drawn = c->drawTo = 0; // fall through
-	case TELL_BEAM: c->v = (uint16_t) data; c->longField = (uint8_t) which; break;
+	case TELL_BEAM:
+		c->v = (uint16_t) data;
+		c->longField = (uint8_t) which;
+		if ((head & 0xFF) == TELL_LINE) {
+			windowBetween(a);
+		}
+		break;
 	case TELL_FIELD: c->beamcon = (uint16_t) data; break;
 	case TELL_CON0: c->con0 = (uint16_t) data; break;
 	case TELL_FMODE: c->lisa.fmode = (uint16_t) data; break;
@@ -2325,6 +2338,7 @@ static void lineStart(struct Ami* a) {
 		copperJump(c, 0);
 		intRaise(a, INT_VBLANK);
 	}
+	windowBetween(a);
 	if (behind.on) {
 		tellAt(drawn, TELL_LINE, c->longField, c->v);
 		if (c->v % TELL_LINES == 0) {
