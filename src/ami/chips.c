@@ -1933,6 +1933,9 @@ static void spriteWrite(struct Ami* a, struct AmiSprite* s, unsigned reg, uint16
 	deniseLate(a, 0x140 + (uint32_t) (s - c->sprite) * 8 + reg * 2, reg < 2 ? data : data * UINT64_C(0x0001000100010001));
 }
 
+// What's written to DMACON gets to the sprites three clocks later. ago: as it was two clocks before, say (vAmigaTS's sprdiscop1 and sprenacpu1 and 2)
+static bool spritesDma(const struct AmiChips* c, uint32_t h, unsigned ago) { return h - c->spritesAt < 3 + ago ? c->spritesWere : dma(c, DMA_SPRITE); }
+
 static bool spriteSlot(struct Ami* a, uint16_t h) {
 	struct AmiChips* const c = &a->m.chips;
 	unsigned const at = (h - 0x15u) >> 1, second = at & 1;
@@ -1947,7 +1950,8 @@ static bool spriteSlot(struct Ami* a, uint16_t h) {
 	uint64_t const since = c->clock - s->written;
 	uint32_t const stop = since < 3 ? controlStop(s->before) : spriteStop(s);
 	bool const position = c->v == first || (c->v > first && c->v == stop);
-	if ((!position && !s->on) || !dma(c, DMA_SPRITE)) {
+	// (Without the first word of a position there's no second, and the sprite goes on: vAmigaTS's sprenacop1 to 3)
+	if ((!position && !s->on) || !spritesDma(c, h, 0) || (position && second && !spritesDma(c, h, 2))) {
 		return false;
 	}
 	if (aga(a)) {
@@ -2312,6 +2316,7 @@ static void lineStart(struct Ami* a) {
 	denise(a);
 	uint32_t const drawn = c->drawTo;
 	c->h = c->drawTo = 0;
+	c->spritesAt = 0;
 	c->drawn = 0;
 	if (++c->v >= c->fieldLines + 256u) {
 		c->v = 0;
@@ -2896,7 +2901,12 @@ static void writeRegister(struct Ami* a, uint32_t reg, uint16_t data, uint64_t s
 	// (The first Agnus goes by every fourth clock, the later ones by every second)
 	case 0x092: c->fetchStart = data & (ecs(a) ? 0xFE : 0xFC); break;
 	case 0x094: c->fetchStop = data & (ecs(a) ? 0xFE : 0xFC); break;
-	case 0x096: soundChange(a); c->dmacon = setClear(c->dmacon, data, 0x7FF); break;
+	case 0x096:
+		soundChange(a);
+		c->spritesWere = spritesDma(c, c->drawTo - 1u, 0);
+		c->spritesAt = (uint8_t) (c->drawTo - 1);
+		c->dmacon = setClear(c->dmacon, data, 0x7FF);
+		break;
 	case 0x098: case 0x102: deniseLate(a, reg, data); break;
 	case 0x104:
 		c->lisa.reads = data;
