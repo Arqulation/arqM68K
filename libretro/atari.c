@@ -250,7 +250,7 @@ static bool start(retro_environment_t environ, retro_log_printf_t log, int64_t t
 
 static void stop(void) {
 	game[0] = 0;
-	driverless = given = false;
+	driverless = given = st.locks = false;
 	for (unsigned i = 0; i < ST_HARDS; i++) {
 		hardClose(i, &st.hard[i]);
 	}
@@ -287,6 +287,7 @@ static unsigned drives(retro_environment_t environ) { return optionIs(environ, "
 static struct ArqDisk* openDisk(const uint8_t* data, size_t size, const char* name) {
 	(void) name;
 	size_t unpacked = 0;
+	st.locks |= stLocks(data, size);
 	uint8_t* const sectors = stMsaUnpack(data, size, &unpacked);
 	struct ArqDisk* const disk = sectors ? arqDiskOpen(sectors, unpacked) : arqDiskOpen(data, size);
 	free(sectors);

@@ -132,6 +132,7 @@ int main(int argc, char** argv) {
 	for (int i = 3; i < argc && i < 5; i++) {
 		uint8_t* const data = load(argv[i], &size);
 		size_t unpacked = 0;
+		st.locks |= stLocks(data, size);
 		uint8_t* const sectors = stMsaUnpack(data, size, &unpacked);
 		struct ArqDisk* const disk = sectors ? arqDiskOpen(sectors, unpacked) : arqDiskOpen(data, size);
 		free(sectors);

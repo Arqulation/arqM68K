@@ -121,6 +121,7 @@ struct St {
 	bool mono;                   // the monochrome monitor: set before power
 	struct ArqDisk* disks[2];
 	bool protect[2];
+	bool locks;                  // stLocks was so of the game's disk
 	struct Hard hard[ST_HARDS];  // on the DMA port, the first ones there are: set before power
 	int64_t startTime;           // the keyboard's clock at power, seconds since 2000 began
 	struct StInput input;
@@ -215,6 +216,10 @@ void stResetPin(struct St* st);
 uint16_t stDmaRead(struct St* st, uint32_t address);   // the blitter's: nothing answers with a bus error
 void stDmaWrite(struct St* st, uint32_t address, uint16_t v);
 // An .msa image's sectors, as an .st has them, for the caller to free; NULL for anything else
+// Whether an image, by its fingerprint, is of a game that drives the disk chip itself without setting TOS's flock ($43E), as
+// Atari asks of it: TOS's look at the drive in each vertical blank then now and then takes the end of a command the game waits
+// for, and it hangs, here on the same settings every time. Its own commands set flock
+bool stLocks(const uint8_t* data, size_t size);
 uint8_t* stMsaUnpack(const uint8_t* data, size_t size, size_t* outSize);
 uint8_t stBlitGet(const struct St* st, unsigned reg);
 void stBlitPut(struct St* st, unsigned reg, uint8_t v);

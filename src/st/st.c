@@ -268,6 +268,25 @@ static uint16_t diskRead(struct St* st, uint32_t address) {
 	return m->dmaBus = 0xFF00 | v;
 }
 
+enum { FLOCK = 0x43E };
+
+bool stLocks(const uint8_t* data, size_t size) {
+	static const struct { uint32_t size, crc; } known[] = { { 527932, 0xCD252332 }, { 1010945, 0xD263DCD9 } };
+	for (size_t n = 0; n < sizeof(known) / sizeof(*known); n++) {
+		uint32_t crc = 0xFFFFFFFF;
+		for (size_t i = 0; size == known[n].size && i < size; i++) {
+			crc ^= data[i];
+			for (int bit = 0; bit < 8; bit++) {
+				crc = crc >> 1 ^ (0xEDB88320 & -(crc & 1));
+			}
+		}
+		if (size == known[n].size && ~crc == known[n].crc) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void diskWrite(struct St* st, uint32_t address, uint16_t v) {
 	struct StState* const m = &st->m;
 	diskRun(st);
@@ -284,6 +303,9 @@ static void diskWrite(struct St* st, uint32_t address, uint16_t v) {
 		m->dmaBytes = 0;
 	} else if (!(m->dmaMode & DMA_HARD)) {
 		struct Wd179xDrives const d = drives(st);
+		if (st->locks && !(m->dmaMode & 6)) {
+			st->ram[FLOCK] = 0xFF;   // (TOS's own commands come with it set, and it's cleared after them)
+		}
 		wd179xWrite(&m->fdc, &d, m->dmaMode >> 1 & 3, (uint8_t) v);
 		pins(st);
 	} else {
