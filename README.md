@@ -57,6 +57,15 @@ file .hdsaves in the save folder.
 
 A is the first button and B the second. MIDI and the later models with a SCSI disk (.hds) aren't there yet.
 
+## What isn't there, or isn't certain
+
+- The ECS's and AGA's programmable beam timings: a program that sets up a screen mode of its own, as for a VGA monitor, doesn't
+  get it.
+- The STE's light gun: how its trigger is wired and where its aim is counted from are guesses, as Atari's papers don't say.
+- Achievements for Amiga games: the library that frontends use for them (rcheevos) can't identify an Amiga game.
+
+[docs/ROADMAP.md](docs/ROADMAP.md) has the rest.
+
 ## Hard-disk games
 
 An .lha archive of a game installed for WHDLoad starts by itself, on the Amiga 1200 (or the 600, 3000 or 4000 if one is chosen)

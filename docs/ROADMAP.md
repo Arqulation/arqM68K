@@ -25,7 +25,9 @@ every game of its kind starts and answers input.
     that use C and write D, and what a line of a width other than two words draws
   - [x] The 68000's trace exception, and what an address error saves
   - [x] Bitplane and sprite fetches, and the display window. Left: a sprite's registers written within a few clocks of
-    its own fetch, one collision test, and window edges no beam position meets
+    its own fetch, one collision test, and window edges no beam position meets. A few photographed tests (vAmigaTS) differ
+    without a rule that explains them: reenable3 on the ECS, the bottom of bplen2, invisible6, diwv14, and the eighth sprite
+    of sprenacpu1 to 3
   - [x] Sound
 - [ ] Speed: only what changes worked out for each colour clock
 - [x] Writing to disks, what's written kept beside the saves
@@ -40,7 +42,8 @@ every game of its kind starts and answers input.
 - [x] The A500+ and A600 to their insert-disk screens (Kickstart 2.04, 2.05 and 3.1), and games on them
 - [x] ECS: Agnus's megabyte, big blits and the copper's reach; Denise's super-high resolution, window and border
 - [x] ECS: switching between 50 and 60 Hz
-- [ ] ECS: programmable timings
+- [ ] ECS: programmable beam timings, the modes of lines and fields of any length. The registers are described, but there
+  are no photos or tests of a real machine to check them against
 - [x] The battery clock of the A500+ and of the A500's memory expansion
 - [x] AGA: 8 bitplanes, 256 colours of 24 bits, HAM8, wide fetches, 64-dot sprites, lines doubled, against photos of an A1200
 - [x] The 68EC020 (Arqulators): its instructions, cache and the bus of an A1200
@@ -92,7 +95,8 @@ every game of its kind starts and answers input.
   their curve is a guess), and the Jaguar's pads, paddles or a light gun in its extra controller ports. Guesses, as Atari's
   papers don't say: the gun's trigger is low when it's pulled, and its position counts from the display's corner
 - [x] One or two hard disks on the DMA port, with floppies beside them, or a new one by an option. Two drivers for Atari's TOS were tried, and
-  copy files right with TOS 1.04, 1.62 and 2.06; on 1.00 one does, and Atari's own (AHDI 6.061) crashes: why isn't known yet
+  copy files right with TOS 1.04, 1.62 and 2.06; on 1.00 one does, and Atari's own (AHDI 6.061) crashes by a fault of its
+  own: it writes over the end of its program
 - [x] What free test programs with real machines' results check: instruction times, the bus errors of the ST, Mega ST and STE, the
   blitter's source words, and a picture with all four borders open
 
@@ -101,7 +105,7 @@ every game of its kind starts and answers input.
 - [x] The X68000 with floppy disks: its video chips and sprites, the 68901, the DMA controller, the YM2151, the disk controller,
   the serial chip with the mouse, the clock, and ADPCM sound
 - [x] What memory, video memory and sprites make the processor and the DMA controller wait, against a real 10 MHz machine's copying
-  speeds. Left: DMA at a limited rate is a tenth to a quarter too fast in main memory
+  speeds. Left: DMA at a limited rate is an eighth off on average, and small bursts at the slow rates up to a quarter too slow
 - [x] Colors and layers that change in the middle of a line (when a new scroll counts is still to be measured)
 - [x] A hard disk on the SASI port, with floppies beside it
 - [ ] SCSI disks with the later models' ROMs. The XVI, the Compact and the 68030
