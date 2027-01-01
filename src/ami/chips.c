@@ -1951,22 +1951,32 @@ static void spriteWrite(struct Ami* a, struct AmiSprite* s, unsigned reg, uint16
 // What's written to DMACON gets to the sprites three clocks later. ago: as it was two clocks before, say (vAmigaTS's sprdiscop1 and sprenacpu1 and 2)
 static bool spritesDma(const struct AmiChips* c, uint32_t h, unsigned ago) { return h - c->spritesAt < 3 + ago ? c->spritesWere : dma(c, DMA_SPRITE); }
 
+// Whether a sprite's word is fetched in one of its slots, and whether it's of its position. since: how long ago a
+// program wrote its control word
+static bool spriteFetches(const struct Ami* a, uint32_t h, uint64_t since, bool* position) {
+	const struct AmiChips* const c = &a->m.chips;
+	unsigned const at = (h - 0x15u) >> 1, second = at & 1;
+	const struct AmiSprite* const s = &c->sprite[at >> 1];
+	uint16_t const first = chipsSixty(a) ? 20 : 25;
+	// Its position is fetched on the first line and on the one it stops at, as long as that's so when its slot comes
+	// (By vAmigaTS's interfere1 to 3b: what a program writes to its control word isn't seen a clock later, and three
+	// clocks later it is, but the word that's fetched then doesn't get to its register)
+	uint32_t const stop = since < 3 ? controlStop(s->before) : spriteStop(s);
+	*position = c->v == first || (c->v > first && c->v == stop);
+	// (Without the first word of a position there's no second, and the sprite goes on: vAmigaTS's sprenacop1 to 3)
+	return (*position || (s->on && c->v > first)) && spritesDma(c, h, 0) && (!*position || !second || spritesDma(c, h, 2));
+}
+
 static bool spriteSlot(struct Ami* a, uint16_t h) {
 	struct AmiChips* const c = &a->m.chips;
 	unsigned const at = (h - 0x15u) >> 1, second = at & 1;
 	struct AmiSprite* const s = &c->sprite[at >> 1];
-	uint16_t const first = chipsSixty(a) ? 20 : 25;
-	if (c->v <= first) {
+	if (c->v <= (chipsSixty(a) ? 20 : 25)) {
 		s->on = 0;
 	}
-	// Its position is fetched on the first line and on the one it stops at, as long as that's so when its slot comes
-	// (By vAmigaTS's interfere1 to 3b: what a program writes to its control word isn't seen a clock later, and three
-	// clocks later it is, but the word that's fetched then doesn't get to its register)
 	uint64_t const since = c->clock - s->written;
-	uint32_t const stop = since < 3 ? controlStop(s->before) : spriteStop(s);
-	bool const position = c->v == first || (c->v > first && c->v == stop);
-	// (Without the first word of a position there's no second, and the sprite goes on: vAmigaTS's sprenacop1 to 3)
-	if ((!position && !s->on) || !spritesDma(c, h, 0) || (position && second && !spritesDma(c, h, 2))) {
+	bool position;
+	if (!spriteFetches(a, h, since, &position)) {
 		return false;
 	}
 	if (aga(a)) {
@@ -2814,7 +2824,15 @@ static void writeRegister(struct Ami* a, uint32_t reg, uint16_t data, uint64_t s
 		return;
 	}
 	if (reg >= 0x120) {
-		setHalf(&c->sprite[(reg - 0x120) >> 2].pointer, reg, data);
+		// (Lost in the clock before one of its fetches, as a bitplane's is: vAmigaTS's sprdrop2 and 3, and sprdropcpu3 to 6)
+		unsigned const n = (reg - 0x120) >> 2;
+		uint32_t const h = c->drawTo;
+		struct PlaneState f = { c->fetching, c->fetchLast, c->fetchAt };
+		bool position;
+		if (!(h & 1) || h < 0x15 || h >= 0x35 || (h - 0x15) >> 2 != n || planeStep(a, &f, h)
+			|| !spriteFetches(a, h, c->clock + 1 - c->sprite[n].written, &position)) {
+			setHalf(&c->sprite[n].pointer, reg, data);
+		}
 		return;
 	}
 	if (reg >= 0x110 && aga(a)) {
