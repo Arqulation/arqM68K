@@ -1402,7 +1402,7 @@ static void lisaDots(struct AmiChips* c, uint32_t x, uint32_t n, uint32_t* out) 
 		.two = (c->con1 >> 4 & 15u) << 2 | (c->con1 >> 12 & 3) | (c->con1 >> 14 & 3u) << 6,
 		.pixel = kind == 3 ? 1 : kind == 2 || (!kind && step == 1) ? 2 : 4,
 		.open = c->windowOpens * 4u + c->windowFine[0], .close = c->windowCloses * 4u + c->windowFine[1],
-		.black = extra && c->con3 & 0x20, .anywhere = extra && c->con3 & 2,
+		.black = extra && c->con3 & 0x20, .anywhere = extra && (c->con3 & 0x22) == 2,   // (a black border has no sprites: vAmigaTS's diwclip1a)
 	};
 	uint32_t colors[64];
 	uint32_t at = x * 4;
