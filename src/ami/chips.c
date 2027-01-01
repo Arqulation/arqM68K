@@ -1842,17 +1842,19 @@ static unsigned planeStep(const struct Ami* a, struct PlaneState* f, uint32_t h)
 	f->last = (uint8_t) ((f->last & ~FETCH_READY) | (later && ready ? FETCH_READY : 0));
 	if (later && h == c->fetchStart) {
 		f->last |= FETCH_FORCE;
-	} else if (h == c->fetchStop) {
+	} else if (later ? h == c->fetchStop : h == FETCH_FIRST && !f->fetching) {
 		f->last &= (uint8_t) ~FETCH_FORCE;
 	}
 	if (!f->fetching) {
-		uint16_t const start = c->fetchStart < FETCH_FIRST ? FETCH_FIRST : c->fetchStart;
-		if (!ready || (later ? h < FETCH_FIRST || (h != c->fetchStart && !((h == FETCH_FIRST || opens) && f->last & FETCH_FORCE)) : h != start)) {
+		// (The first Agnus begins before FETCH_FIRST too, but not if there's been a fetch since it last went by there: on
+		// every second line, by vAmigaTS's oldhwstop3 and 4. Its FETCH_FORCE says there has)
+		bool const early = h < FETCH_FIRST && f->last & FETCH_FORCE;
+		if (!ready || (later ? h < FETCH_FIRST || (h != c->fetchStart && !((h == FETCH_FIRST || opens) && f->last & FETCH_FORCE)) : h != c->fetchStart || early)) {
 			return 0;
 		}
 		f->fetching = 1;
 		f->at = 0;
-		f->last &= FETCH_KEPT;
+		f->last = (uint8_t) ((f->last & FETCH_KEPT) | (later ? 0 : FETCH_FORCE));
 	} else if (h == c->fetchStop) {
 		f->last |= FETCH_STOP;   // (one at the start's own clock is missed)
 	}
