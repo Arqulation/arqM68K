@@ -771,6 +771,35 @@ static void planesClose(struct AmiChips* c) {
 	}
 }
 
+// A byte's bits, one to a byte, the first on the screen lowest; and the colour each value of two playfields has, by which is
+// in front (1: the second) and which has a priority there isn't, over 4 (2: the first, 4: the second): that one is there, but
+// its number is 0 (vAmigaTS's invprio1 and 3, and dualpf1 to 8)
+static uint64_t spread[256];
+static uint8_t playfields[8][64];
+
+static void tables(void) {
+	for (unsigned i = 0; i < 256; i++) {
+		spread[i] = 0;
+		for (unsigned b = 0; b < 8; b++) {
+			spread[i] |= (uint64_t) (i >> (7 - b) & 1) << (8 * b);
+		}
+	}
+	for (unsigned i = 0; i < 64; i++) {
+		unsigned const one = (i & 1) | (i >> 1 & 2) | (i >> 2 & 4), two = (i >> 1 & 1) | (i >> 2 & 2) | (i >> 3 & 4);
+		for (unsigned k = 0; k < 8; k++) {
+			playfields[k][i] = (uint8_t) (two && (k & 1 || !one) ? k & 4 ? 0 : 8 + two : k & 2 ? 0 : one);
+		}
+	}
+}
+
+static const uint8_t* fieldColors(const struct AmiChips* c) {
+	unsigned const con = c->con2;
+	return playfields[(con >> 6 & 1) | ((con & 7) > 4 ? 2 : 0) | ((con >> 3 & 7) > 4 ? 4 : 0)];
+}
+
+// With such a priority one playfield's planes 1 to 4 are as if they were 0 where the fifth is set (invprio0)
+static inline unsigned fieldColor(const struct AmiChips* c, unsigned planes) { return planes & 16 && (c->con2 >> 3 & 7) > 4 ? planes & 48 : planes; }
+
 // Hold-and-modify's next colour. With two playfields as well the number is the one they come to (vAmigaTS's modes3c)
 static uint16_t modified(const struct AmiChips* c, unsigned planes, unsigned v) {
 	switch (planes >> 4) {
@@ -832,8 +861,7 @@ static void dot(struct AmiChips* c, uint32_t x, uint32_t* out) {
 		bool shown;   // whether the sprite is in front
 		if (c->mode & 0x400) {
 			unsigned const one = (planes & 1) | (planes >> 1 & 2) | (planes >> 2 & 4), two = (planes >> 1 & 1) | (planes >> 2 & 2) | (planes >> 3 & 4);
-			bool const twoFirst = c->con2 & 0x40;
-			unsigned const v = two && (twoFirst || !one) ? 8 + two : one;
+			unsigned const v = fieldColors(c)[planes];
 			c->held = c->mode & 0x800 && count >= 5 && (high || !half) ? modified(c, planes, v) : c->held;
 			color = c->mode & 0x800 && count >= 5 ? c->held : c->color[v];
 			shown = !(one && front >= (c->con2 & 7u)) && !(two && front >= (c->con2 >> 3 & 7u));
@@ -842,7 +870,7 @@ static void dot(struct AmiChips* c, uint32_t x, uint32_t* out) {
 				c->held = high || !half ? modified(c, planes, planes & 15) : c->held;
 				color = c->held;
 			} else {
-				color = c->color[planes & 31];
+				color = c->color[fieldColor(c, planes) & 31];
 				color = planes & 32 && halfBrite(c) ? color >> 1 & 0x777 : color;
 			}
 			shown = !planes || front < (c->con2 >> 3 & 7u);
@@ -864,25 +892,6 @@ static uint32_t* pictureLine(struct Ami* a, uint32_t line) {
 	uint32_t const first = chipsSixty(a) ? 21 : 25;
 	uint32_t const y = (line - first) * 2 + (a->m.chips.con0 & 4 && !a->m.chips.longField);
 	return line >= first && y < AMI_HEIGHT ? (a == &behind.copy ? behind.ami : a)->picture + y * AMI_WIDTH : NULL;
-}
-
-// A byte's bits, one to a byte, the first on the screen lowest; and the colour each value of two playfields has, with
-// the first in front and with the second
-static uint64_t spread[256];
-static uint8_t playfields[2][64];
-
-static void tables(void) {
-	for (unsigned i = 0; i < 256; i++) {
-		spread[i] = 0;
-		for (unsigned b = 0; b < 8; b++) {
-			spread[i] |= (uint64_t) (i >> (7 - b) & 1) << (8 * b);
-		}
-	}
-	for (unsigned i = 0; i < 64; i++) {
-		unsigned const one = (i & 1) | (i >> 1 & 2) | (i >> 2 & 4), two = (i >> 1 & 1) | (i >> 2 & 2) | (i >> 3 & 4);
-		playfields[0][i] = (uint8_t) (one || !two ? one : 8 + two);
-		playfields[1][i] = (uint8_t) (two ? 8 + two : one);
-	}
 }
 
 static void paletteSet(struct Ami* a, unsigned n) {
@@ -941,7 +950,7 @@ static void plain(struct Ami* a, unsigned dots, uint32_t* out) {
 		}
 	}
 	if (hold) {
-		const uint8_t* const front = c->mode & 0x400 ? playfields[c->con2 >> 6 & 1] : NULL;
+		const uint8_t* const front = c->mode & 0x400 ? fieldColors(c) : NULL;
 		for (unsigned i = 0; i < step; i++) {
 			c->held = modified(c, at[i], front ? front[at[i]] : at[i] & 15);
 			if (out && high) {
@@ -956,13 +965,14 @@ static void plain(struct Ami* a, unsigned dots, uint32_t* out) {
 		return;
 	}
 	if (c->mode & 0x400) {
-		const uint8_t* const front = playfields[c->con2 >> 6 & 1];
+		const uint8_t* const front = fieldColors(c);
 		for (unsigned i = 0; i < step; i++) {
 			at[i] = front[at[i]];
 		}
-	} else if (!halfBrite(c)) {
+	} else if (!halfBrite(c) || (c->con2 >> 3 & 7) > 4) {
+		unsigned const kept = halfBrite(c) ? 63 : 31;
 		for (unsigned i = 0; i < step; i++) {
-			at[i] &= 31;
+			at[i] = (uint8_t) (fieldColor(c, at[i]) & kept);
 		}
 	}
 	if (high) {
