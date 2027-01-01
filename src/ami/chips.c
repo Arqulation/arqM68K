@@ -1785,13 +1785,13 @@ static unsigned planeStep(const struct Ami* a, struct PlaneState* f, uint32_t h)
 		f->fetching = f->last = 0;
 	}
 	if (!f->fetching) {
-		uint16_t const start = c->fetchStart < 0x18 ? 0x18 : c->fetchStart & 0xFC;
+		uint16_t const start = c->fetchStart < 0x18 ? 0x18 : c->fetchStart;
 		if (h != start || !c->windowOpen || !dma(c, DMA_PLANES)) {
 			return 0;
 		}
 		f->fetching = 1;
 		f->at = f->last = 0;
-	} else if (h == (c->fetchStop & 0xFCu)) {
+	} else if (h == c->fetchStop) {
 		f->last |= FETCH_STOP;   // (one at the start's own clock is missed)
 	}
 	if (h == 0xD8) {
@@ -2838,8 +2838,9 @@ static void writeRegister(struct Ami* a, uint32_t reg, uint16_t data, uint64_t s
 		}
 		windowLines(c);
 		break;
-	case 0x092: c->fetchStart = data & 0xFC; break;
-	case 0x094: c->fetchStop = data & 0xFC; break;
+	// (The first Agnus goes by every fourth clock, the later ones by every second)
+	case 0x092: c->fetchStart = data & (ecs(a) ? 0xFE : 0xFC); break;
+	case 0x094: c->fetchStop = data & (ecs(a) ? 0xFE : 0xFC); break;
 	case 0x096: soundChange(a); c->dmacon = setClear(c->dmacon, data, 0x7FF); break;
 	case 0x098: case 0x102: deniseLate(a, reg, data); break;
 	case 0x104:
