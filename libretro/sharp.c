@@ -78,7 +78,7 @@ static bool start(retro_environment_t environ, retro_log_printf_t log, int64_t t
 	}
 	const char* const ram = optionValue(environ, "arq_m68k_x68_memory");
 	int const mb = ram ? atoi(ram) : 0;
-	x68.ramSize = (uint32_t) (mb == 1 || mb == 4 || mb == 8 || mb == 12 ? mb : 2) << 20;
+	x68.ramSize = (uint32_t) (mb == 1 || mb == 2 || mb == 8 || mb == 12 ? mb : 4) << 20;
 	x68.hz = optionIs(environ, "arq_m68k_x68_clock", "16") ? 16666667 : 10000000;
 	x68.disks[0] = x68.disks[1] = NULL;
 	x68.startTime = time;

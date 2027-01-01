@@ -48,8 +48,8 @@ says how to install. What's on the disk is `arqM68K ST hard disk.hdsaves` in the
 
 An X68000 disk starts one by itself, with a second disk in its second drive if there is one (an .m3u lists them). Some games
 have more than two: when one asks for another, the frontend's disk control changes the disk in the first drive. Many smaller programs
-stop at the system's prompt, and are started by typing their name. The options have the memory (2 MB, which most games
-want at the most, up to 12) and the processor's speed. The settings the machine keeps on a battery are the game's .srm.
+stop at the system's prompt, and are started by typing their name. The options have the memory (4 MB, which is enough for
+most games, and up to 12) and the processor's speed. The settings the machine keeps on a battery are the game's .srm.
 
 An .hdf is a hard disk the machine starts from, by itself; an .m3u can list it with
 floppies, and then the machine starts from the first of those. The image isn't changed: what's written on it goes into a
