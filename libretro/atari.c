@@ -70,8 +70,12 @@ enum { TOS_BEST = 1000 };
 // EmuTOS, the free one, which has a hard disk's driver in it; TOS takes the disk's own, and finds nothing on one without
 static bool isEmuTos(const uint8_t* d) { return !memcmp(d + 0x2C, "ETOS", 4); }
 
+// A file's size as a ROM's: some copies have a byte or a few more at the end
+static size_t romSize(size_t size) { return size % 0x10000 < 16 ? size & ~(size_t) 0xFFFF : size; }
+
 // How well a file does as the TOS asked for (0 for any), and in which country's: 0 when it isn't one this machine can have
 static int suits(const uint8_t* d, size_t size, int wanted, bool ntsc) {
+	size = romSize(size);
 	if ((size != 192 << 10 && size != 256 << 10 && size != 512 << 10) || d[0] != 0x60) {
 		return 0;
 	}
@@ -102,7 +106,7 @@ static void lookIn(const char* folder, int wanted, bool ntsc, int* best, char* b
 		char path[4096];
 		struct stat about;
 		int const n = snprintf(path, sizeof(path), "%s/%s", folder, e->d_name);
-		if (n >= (int) sizeof(path) || stat(path, &about) || !S_ISREG(about.st_mode) || (about.st_size != 192 << 10 && about.st_size != 256 << 10 && about.st_size != 512 << 10)) {
+		if (n >= (int) sizeof(path) || stat(path, &about) || !S_ISREG(about.st_mode) || about.st_size < 192 << 10 || about.st_size >= (512 << 10) + 16) {
 			continue;
 		}
 		uint8_t head[64];
@@ -154,7 +158,7 @@ static bool findTos(retro_environment_t environ, retro_log_printf_t log) {
 	}
 	size_t size = 0;
 	uint8_t* const data = best ? arqReadFile(path, &size) : NULL;
-	bool const good = data && stSetRom(&st, data, size);
+	bool const good = data && stSetRom(&st, data, romSize(size));
 	free(data);
 	if (good && log) {
 		log(RETRO_LOG_INFO, "arqM68K: TOS %s\n", path);
