@@ -1828,15 +1828,28 @@ static uint64_t fetchWide(struct Ami* a, uint32_t at, unsigned bits) {
 // last unit, when the modulo is added
 enum { PLANE_LAST = 16 };
 struct PlaneState { uint8_t fetching, last, at; };
+
+// What's written to DMACON gets to the bitplanes' slots five clocks later, and a clock on the fetches halt where they
+// are. They begin after five too, but an ECS's after four if it was the copper that wrote it, BY_COPPER in spritesWere
+// (vAmigaTS's bploncpu1 to 4, and bploncop3 and 4). The line's stop, which from the ECS's Agnus on they notice even
+// halted, is left for the next line, as is a last unit that was cut short: that line ends after one unit, or after two
+// if the halt was in the middle of one (bpoffbug1 and bplen1). With the DMA back on in the same line, an ECS's go on
+// where they'd have been by then. (That's a guess: no clock or place there gives reenable3's photo.) Halted, a
+// PlaneState's at is HALTED and that place in the unit, which goes on, with HALTED_MIDWAY if it wasn't at its start and
+// HALTED_BEFORE once it's another line
+enum { PLANES_LATE = 5, HALTED_MIDWAY = 32, HALTED = 64, HALTED_BEFORE = 128, BY_COPPER = 4 };
+static bool planesDma(const struct AmiChips* c, uint32_t h, unsigned late) { return h - c->spritesAt < late ? c->spritesWere >> 1 & 1 : dma(c, DMA_PLANES); }
 static unsigned planeStep(const struct Ami* a, struct PlaneState* f, uint32_t h) {
 	const struct AmiChips* const c = &a->m.chips;
 	if (h == 0 || h == 0xE0) {
 		f->fetching = 0;
-		f->last &= FETCH_KEPT;
+		f->at |= f->at >= HALTED ? HALTED_BEFORE : 0;
+		f->last &= f->at >= HALTED ? 0xFF : FETCH_KEPT;
 	}
 	// (There the window's been open for four clocks when they begin in the middle of a line, and the DMA needn't have been:
 	// vAmigaTS's diwv9 to diwv15, and bplon1 to bplon4)
-	bool const later = ecs(a), open = c->windowOpen && (!later || (f->last & FETCH_OPEN) == FETCH_OPEN), ready = open && dma(c, DMA_PLANES);
+	bool const later = ecs(a), soon = later && c->spritesWere & BY_COPPER;
+	bool const open = c->windowOpen && (!later || (f->last & FETCH_OPEN) == FETCH_OPEN), ready = open && planesDma(c, h, PLANES_LATE - soon);
 	f->last = (uint8_t) ((f->last & ~FETCH_OPEN) | (later && c->windowOpen ? (f->last << 1 & FETCH_OPEN & ~16) | 16 : 0));
 	bool const opens = ready && !(f->last & FETCH_READY);
 	f->last = (uint8_t) ((f->last & ~FETCH_READY) | (later && ready ? FETCH_READY : 0));
@@ -1845,29 +1858,45 @@ static unsigned planeStep(const struct Ami* a, struct PlaneState* f, uint32_t h)
 	} else if (later ? h == c->fetchStop : h == FETCH_FIRST && !f->fetching) {
 		f->last &= (uint8_t) ~FETCH_FORCE;
 	}
+	// AGA's fetches: a word, two or four at once, and then as much longer until the next. What there is of a unit
+	// past its eight slots is free
+	bool const wide = aga(a), shres = c->con0 & 0x40, hires = c->con0 & 0x8000 && !shres;
+	unsigned const every = (wide ? fetchWords(c->lisa.fmode) : 1) * (shres ? 2 : hires ? 4 : 8), unit = every > 8 ? every : 8;
+	if (f->fetching && !planesDma(c, h, PLANES_LATE + 1) && !planesDma(c, h, PLANES_LATE - soon)) {
+		// (A stop or a unit's end at this very clock still counts)
+		f->last |= h == c->fetchStop ? FETCH_STOP : 0;
+		f->last = !f->at && f->last & FETCH_STOP ? FETCH_LAST | (f->last & FETCH_KEPT) : f->last;
+		f->fetching = 0;
+		f->at |= f->at ? HALTED | HALTED_MIDWAY : HALTED;
+	}
+	if (!f->fetching && f->at >= HALTED && later && h == c->fetchStop) {
+		f->last |= FETCH_STOP;
+	}
+	bool midway = false;
 	if (!f->fetching) {
 		// (The first Agnus begins before FETCH_FIRST too, but not if there's been a fetch since it last went by there: on
 		// every second line, by vAmigaTS's oldhwstop3 and 4. Its FETCH_FORCE says there has)
 		bool const early = h < FETCH_FIRST && f->last & FETCH_FORCE;
 		if (!ready || (later ? h < FETCH_FIRST || (h != c->fetchStart && !((h == FETCH_FIRST || opens) && f->last & FETCH_FORCE)) : h != c->fetchStart || early)) {
+			if (f->at >= HALTED && f->at < HALTED_BEFORE) {
+				unsigned const place = f->at & (HALTED_MIDWAY - 1);
+				f->at = (uint8_t) (f->at - place + (place + 1) % unit);
+			}
 			return 0;
 		}
 		f->fetching = 1;
-		f->at = 0;
-		f->last = (uint8_t) ((f->last & FETCH_KEPT) | (later ? 0 : FETCH_FORCE));
+		midway = f->at >= HALTED && f->at & HALTED_MIDWAY;
+		f->last = (uint8_t) ((f->last & (f->at >= HALTED ? 0xFF : FETCH_KEPT)) | (later ? 0 : FETCH_FORCE));
+		f->at = f->at >= HALTED && f->at < HALTED_BEFORE && h != c->fetchStart ? f->at & (HALTED_MIDWAY - 1) : 0;
 	} else if (h == c->fetchStop) {
 		f->last |= FETCH_STOP;   // (one at the start's own clock is missed)
 	}
 	if (h == 0xD8) {
 		f->last |= FETCH_STOP;
 	}
-	if (!f->at && f->last & FETCH_STOP) {
+	if (!f->at && f->last & FETCH_STOP && !midway) {
 		f->last = FETCH_LAST | (f->last & FETCH_KEPT);
 	}
-	// AGA's fetches: a word, two or four at once, and then as much longer until the next. What there is of a unit
-	// past its eight slots is free
-	bool const wide = aga(a), shres = c->con0 & 0x40, hires = c->con0 & 0x8000 && !shres;
-	unsigned const every = (wide ? fetchWords(c->lisa.fmode) : 1) * (shres ? 2 : hires ? 4 : 8), unit = every > 8 ? every : 8;
 	static const uint8_t low[8] = { 0, 4, 6, 2, 0, 3, 5, 1 }, high[8] = { 4, 2, 3, 1, 4, 2, 3, 1 },
 		super[8] = { 2, 1, 2, 1, 2, 1, 2, 1 }, eight[8] = { 8, 4, 6, 2, 7, 3, 5, 1 };
 	unsigned const at = f->at, slots = every < 8 ? every : 8;
@@ -1879,7 +1908,7 @@ static unsigned planeStep(const struct Ami* a, struct PlaneState* f, uint32_t h)
 	// (An ECS's seven planes fetch four. More than there are slots for fetch none: vAmigaTS's modes0 and shres00)
 	unsigned const count = wide ? planeCount(c->con0) : c->con0 >> 12 & 7, most = !wide && count == 7 ? 4 : count;
 	unsigned const plane = at >= 8 ? 0 : (slots == 8 ? wide ? eight : low : slots == 4 ? high : super)[at];
-	if (!plane || plane > most || count > (slots == 8 && !wide ? 7 : slots) || !dma(c, DMA_PLANES)) {
+	if (!plane || plane > most || count > (slots == 8 && !wide ? 7 : slots) || !planesDma(c, h, PLANES_LATE)) {
 		return 0;
 	}
 	return plane | (last ? PLANE_LAST : 0);
@@ -1949,7 +1978,7 @@ static void spriteWrite(struct Ami* a, struct AmiSprite* s, unsigned reg, uint16
 }
 
 // What's written to DMACON gets to the sprites three clocks later. ago: as it was two clocks before, say (vAmigaTS's sprdiscop1 and sprenacpu1 and 2)
-static bool spritesDma(const struct AmiChips* c, uint32_t h, unsigned ago) { return h - c->spritesAt < 3 + ago ? c->spritesWere : dma(c, DMA_SPRITE); }
+static bool spritesDma(const struct AmiChips* c, uint32_t h, unsigned ago) { return h - c->spritesAt < 3 + ago ? c->spritesWere & 1 : dma(c, DMA_SPRITE); }
 
 // Whether a sprite's word is fetched in one of its slots, and whether it's of its position. since: how long ago a
 // program wrote its control word
@@ -2090,6 +2119,7 @@ static bool copperSlot(struct Ami* a, bool taken) {
 				c->copState = COP_OFF;
 			} else {
 				writeRegister(a, reg, c->copWord[1], c->clock + 1);   // (Paula has it a clock after the 68000 would give it)
+				c->spritesWere |= reg == 0x096 ? BY_COPPER : 0;
 			}
 		}
 		return true;
@@ -2374,6 +2404,7 @@ static void lineStart(struct Ami* a) {
 	uint32_t const drawn = c->drawTo;
 	c->h = c->drawTo = 0;
 	c->spritesAt = 0;
+	c->spritesWere = (uint8_t) (dma(c, DMA_SPRITE) | dma(c, DMA_PLANES) << 1);
 	c->drawn = 0;
 	potLine(a);
 	if (++c->v >= c->fieldLines + 256u) {
@@ -2576,7 +2607,7 @@ static bool clocksPlanned(struct Ami* a) {
 	if (c->clock < a->plainTo) {
 		return true;
 	}
-	if (c->h < PLAN_FROM || c->h >= PLAN_TO || c->blit.busy || c->blit.told) {
+	if (c->h < PLAN_FROM || c->h >= PLAN_TO || c->blit.busy || c->blit.told || c->h - c->spritesAt <= PLANES_LATE + 1) {
 		return false;
 	}
 	uint32_t const n = clocksPlain(a);
@@ -2972,7 +3003,7 @@ static void writeRegister(struct Ami* a, uint32_t reg, uint16_t data, uint64_t s
 	case 0x094: c->fetchStop = data & (ecs(a) ? 0xFE : 0xFC); break;
 	case 0x096:
 		soundChange(a);
-		c->spritesWere = spritesDma(c, c->drawTo - 1u, 0);
+		c->spritesWere = (uint8_t) (spritesDma(c, c->drawTo - 1u, 0) | planesDma(c, c->drawTo - 1u, PLANES_LATE) << 1);
 		c->spritesAt = (uint8_t) (c->drawTo - 1);
 		c->dmacon = setClear(c->dmacon, data, 0x7FF);
 		break;
@@ -3146,7 +3177,7 @@ void chipsLoaded(struct Ami* a) {
 	c->padAt[0] = c->padAt[0] > 8 ? 8 : c->padAt[0];
 	c->padAt[1] = c->padAt[1] > 8 ? 8 : c->padAt[1];
 	c->fieldLines = (uint8_t) ((chipsSixty(a) ? AMI_LINES_NTSC : AMI_LINES_PAL) - 256 - !c->longField);
-	c->fetchAt &= aga(a) ? 31 : 7;
+	c->fetchAt &= (c->fetching || c->fetchAt < HALTED ? 0 : HALTED_MIDWAY | HALTED | HALTED_BEFORE) | (aga(a) ? 31 : 7);
 	c->copState = c->copState > COP_JUMP2 ? COP_OFF : c->copState;
 	// (The chips are up to a wait for the bus away from the 68000, and the CIAs a line behind)
 	uint64_t const now = a->m.clock / 2;

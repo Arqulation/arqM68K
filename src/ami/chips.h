@@ -136,7 +136,7 @@ struct AmiChips {
 	struct AmiKeyboard keyboard;
 	uint8_t padAt[2];                // how many of its buttons a CD32 pad has sent
 	uint8_t stick;                   // port 1 has a joystick in it, not the mouse
-	uint8_t spritesAt, spritesWere;  // the colour clock of this line DMACON was last written in, and the sprites' DMA until it gets to them
+	uint8_t spritesAt, spritesWere;  // the colour clock of this line DMACON was last written in, and until it gets to them the sprites' DMA, and the bitplanes' in bit 1. In bit 2, whether the copper wrote it
 	uint8_t potY[2], potPins;        // pins, two bits a port: those that count, and from bit 4 those without a charge since a start
 	uint64_t ciaCheck, ciaAt;        // when the CIAs need looking at, and the E cycles they've run
 };
