@@ -771,6 +771,16 @@ static void planesClose(struct AmiChips* c) {
 	}
 }
 
+// Hold-and-modify's next colour. With two playfields as well the number is the one they come to (vAmigaTS's modes3c)
+static uint16_t modified(const struct AmiChips* c, unsigned planes, unsigned v) {
+	switch (planes >> 4) {
+	case 0: return c->color[v];
+	case 1: return (uint16_t) ((c->held & 0xFF0) | v);
+	case 2: return (uint16_t) ((c->held & 0x0FF) | v << 8);
+	default: return (uint16_t) ((c->held & 0xF0F) | v << 4);
+	}
+}
+
 // One low-resolution dot: two of the picture's
 static void dot(struct AmiChips* c, uint32_t x, uint32_t* out) {
 	if (x == c->windowOpens) {
@@ -823,19 +833,13 @@ static void dot(struct AmiChips* c, uint32_t x, uint32_t* out) {
 		if (c->mode & 0x400) {
 			unsigned const one = (planes & 1) | (planes >> 1 & 2) | (planes >> 2 & 4), two = (planes >> 1 & 1) | (planes >> 2 & 2) | (planes >> 3 & 4);
 			bool const twoFirst = c->con2 & 0x40;
-			color = c->color[two && (twoFirst || !one) ? 8 + two : one];
+			unsigned const v = two && (twoFirst || !one) ? 8 + two : one;
+			c->held = c->mode & 0x800 && count >= 5 && (high || !half) ? modified(c, planes, v) : c->held;
+			color = c->mode & 0x800 && count >= 5 ? c->held : c->color[v];
 			shown = !(one && front >= (c->con2 & 7u)) && !(two && front >= (c->con2 >> 3 & 7u));
 		} else {
 			if (c->mode & 0x800 && count >= 5) {
-				unsigned const v = planes & 15;
-				if (high || !half) {
-					switch (planes >> 4) {
-					case 0: c->held = c->color[v]; break;
-					case 1: c->held = (uint16_t) ((c->held & 0xFF0) | v); break;
-					case 2: c->held = (uint16_t) ((c->held & 0x0FF) | v << 8); break;
-					default: c->held = (uint16_t) ((c->held & 0xF0F) | v << 4);
-					}
-				}
+				c->held = high || !half ? modified(c, planes, planes & 15) : c->held;
 				color = c->held;
 			} else {
 				color = c->color[planes & 31];
@@ -901,7 +905,7 @@ static void plain(struct Ami* a, unsigned dots, uint32_t* out) {
 	}
 	bool const high = c->mode & 0x8000;
 	unsigned const count = c->mode >> 12 & 7, mask = c->clxcon >> 6 & 0x3F;
-	bool const hold = (c->mode & 0xC00) == 0x800 && count >= 5;
+	bool const hold = c->mode & 0x800 && count >= 5;
 	uint64_t bits[2] = { 0, 0 };
 	unsigned const step = high ? 2 * dots : dots;
 	for (unsigned p = 0; p < 6; p++) {
@@ -937,14 +941,9 @@ static void plain(struct Ami* a, unsigned dots, uint32_t* out) {
 		}
 	}
 	if (hold) {
+		const uint8_t* const front = c->mode & 0x400 ? playfields[c->con2 >> 6 & 1] : NULL;
 		for (unsigned i = 0; i < step; i++) {
-			unsigned const v = at[i] & 15;
-			switch (at[i] >> 4) {
-			case 0: c->held = c->color[v]; break;
-			case 1: c->held = (uint16_t) ((c->held & 0xFF0) | v); break;
-			case 2: c->held = (uint16_t) ((c->held & 0x0FF) | v << 8); break;
-			default: c->held = (uint16_t) ((c->held & 0xF0F) | v << 4);
-			}
+			c->held = modified(c, at[i], front ? front[at[i]] : at[i] & 15);
 			if (out && high) {
 				out[i] = rgb(c->held);
 			} else if (out) {
