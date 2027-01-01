@@ -731,9 +731,11 @@ static void textWrite(struct X68* x, uint32_t at, uint16_t v, bool upper, bool l
 	}
 }
 
-// How long the sprites' chip has the processor wait on average, by a real machine's copying: it's busiest when it's showing them
-static unsigned spriteWait(const struct X68State* m) {
-	return (m->background[4] & 0x200 ? 6u : 4u) << !(m->crtc[20] & 0x10);
+// How long the sprites' chip has the processor wait on average, by a real machine's copying: it's busiest when it's showing them.
+// The DMA at a limited rate waits longer, by the same machine's
+static unsigned spriteWait(const struct X68* x, bool write) {
+	const struct X68State* const m = &x->m;
+	return ((m->background[4] & 0x200 ? 6u : 4u) << !(m->crtc[20] & 0x10)) + (x->dmaLimited ? write ? 16 : 10 : 0);
 }
 
 uint16_t x68VideoRead(struct X68* x, uint32_t at) {
@@ -759,10 +761,10 @@ uint16_t x68VideoRead(struct X68* x, uint32_t at) {
 	}
 	if (at < 0xEB8000) {
 		unsigned const n = at & 0x7FFF;
-		x->m.clock += spriteWait(m);
+		x->m.clock += spriteWait(x, false);
 		return n < 0x400 ? m->sprite[n >> 1] : n >= 0x800 && n < 0x812 ? m->background[(n - 0x800) >> 1] : 0xFFFF;
 	}
-	x->m.clock += spriteWait(m);
+	x->m.clock += spriteWait(x, false);
 	return x->patterns[(at - 0xEB8000) >> 1];
 }
 
@@ -785,7 +787,7 @@ void x68VideoWrite(struct X68* x, uint32_t at, uint16_t v, bool upper, bool lowe
 	if (at >= 0xEB8000) {
 		uint16_t* const p = &x->patterns[(at - 0xEB8000) >> 1];
 		*p = put16(*p, v, upper, lower);
-		m->clock += spriteWait(m);
+		m->clock += spriteWait(x, true);
 		return;
 	}
 	x68VideoRun(x);
@@ -824,7 +826,7 @@ void x68VideoWrite(struct X68* x, uint32_t at, uint16_t v, bool upper, bool lowe
 	if (p) {
 		*p = put16(*p, v, upper, lower);
 	}
-	m->clock += spriteWait(m);
+	m->clock += spriteWait(x, true);
 }
 
 void x68VideoPower(struct X68* x) {

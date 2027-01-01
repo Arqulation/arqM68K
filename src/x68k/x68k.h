@@ -116,6 +116,7 @@ struct X68 {
 		struct X68Dma dma[4];
 		uint8_t dmaRate;         // the general control register
 		uint8_t dmaTurn;
+		uint8_t dmaOwed;         // what was taken too much of the turn before the one dmaRests is in
 		struct Opm opm;
 		uint64_t opmAt;          // in its own clocks
 		uint8_t opmPins;
@@ -140,6 +141,7 @@ struct X68 {
 	uint16_t ram[X68_RAM_MOST / 2];
 
 	bool frameDone, colorsStale;
+	bool dmaLimited;             // the DMA has the bus, at a limited rate
 	uint32_t badAt[8];           // the last addresses nothing answered at, and how many there have been
 	uint32_t bad;
 	int width, height;           // of the picture

@@ -172,7 +172,7 @@ static void operand(struct X68* x, int channel) {
 }
 
 // At a limited rate it has 2^(BT + 4) clocks of every 2^(BT + BR + 5). By a real machine's copying at all sixteen rates it begins
-// nothing with too few of them left, and what it takes too many is less of the next
+// nothing with too few of them left, and what it takes too many is less of the next turn's, but of none after that
 enum { LEAST_LEFT = 10 };
 static uint64_t burst(const struct X68* x) { return 16u << (x->m.dmaRate >> 2 & 3); }
 static uint64_t period(const struct X68* x) { return burst(x) << ((x->m.dmaRate & 3) + 1); }
@@ -224,9 +224,13 @@ void x68DmaRun(struct X68* x) {
 		bool const limited = !(x->m.dma[n].ocr & 3);
 		uint64_t const from = x->m.clock & ~(period(x) - 1), share = burst(x);
 		x->m.dmaTurn = (uint8_t) n;
+		uint64_t const owed = (x->m.dmaRests & ~(period(x) - 1)) == from ? x->m.dmaOwed : 0;
+		x->dmaLimited = limited;
 		operand(x, n);
+		x->dmaLimited = false;
 		if (limited) {
-			uint64_t const over = x->m.clock > from + share ? x->m.clock - from - share : 0;
+			uint64_t const used = x->m.clock - from - owed, much = used > share ? used - share : 0, over = much < share ? much : share;
+			x->m.dmaOwed = (uint8_t) over;
 			x->m.dmaRests = over ? from + period(x) + over : x->m.clock + 4;   // (the processor has a cycle between)
 			changed(x);
 		}
