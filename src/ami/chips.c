@@ -1782,7 +1782,7 @@ static void planesFetched(struct Ami* a) {
 // fetchLast: this group of eight clocks is the last, or the stop has come and the next one will be. From the ECS's Agnus
 // on, the start stays in force until a stop that isn't at the same clock, and a line that begins with it in force is
 // fetched from the first clock there can be (vAmigaTS's single1 to 5 and hwstop2, on an ECS Agnus and an A1200)
-enum { FETCH_LAST = 1, FETCH_STOP = 2, FETCH_FORCE = 4, FETCH_FIRST = 0x18 };
+enum { FETCH_LAST = 1, FETCH_STOP = 2, FETCH_FORCE = 4, FETCH_READY = 8, FETCH_OPEN = 0xF0, FETCH_KEPT = FETCH_FORCE | FETCH_READY | FETCH_OPEN, FETCH_FIRST = 0x18 };
 
 // By vAmigaTS's fmode01 to 11o: 32 bits at an odd word are that word twice, and the second 32 of a page are where the
 // address has a 4, even if the first were there too. A page of 16 bits is one word twice
@@ -1810,22 +1810,27 @@ static unsigned planeStep(const struct Ami* a, struct PlaneState* f, uint32_t h)
 	const struct AmiChips* const c = &a->m.chips;
 	if (h == 0 || h == 0xE0) {
 		f->fetching = 0;
-		f->last &= FETCH_FORCE;
+		f->last &= FETCH_KEPT;
 	}
-	bool const later = ecs(a), ready = c->windowOpen && dma(c, DMA_PLANES);
-	if (later && h == c->fetchStart && ready) {
+	// (There the window's been open for four clocks when they begin in the middle of a line, and the DMA needn't have been:
+	// vAmigaTS's diwv9 to diwv15, and bplon1 to bplon4)
+	bool const later = ecs(a), open = c->windowOpen && (!later || (f->last & FETCH_OPEN) == FETCH_OPEN), ready = open && dma(c, DMA_PLANES);
+	f->last = (uint8_t) ((f->last & ~FETCH_OPEN) | (later && c->windowOpen ? (f->last << 1 & FETCH_OPEN & ~16) | 16 : 0));
+	bool const opens = ready && !(f->last & FETCH_READY);
+	f->last = (uint8_t) ((f->last & ~FETCH_READY) | (later && ready ? FETCH_READY : 0));
+	if (later && h == c->fetchStart) {
 		f->last |= FETCH_FORCE;
 	} else if (h == c->fetchStop) {
 		f->last &= (uint8_t) ~FETCH_FORCE;
 	}
 	if (!f->fetching) {
 		uint16_t const start = c->fetchStart < FETCH_FIRST ? FETCH_FIRST : c->fetchStart;
-		if (!ready || (later ? h < FETCH_FIRST || (h != c->fetchStart && !(h == FETCH_FIRST && f->last & FETCH_FORCE)) : h != start)) {
+		if (!ready || (later ? h < FETCH_FIRST || (h != c->fetchStart && !((h == FETCH_FIRST || opens) && f->last & FETCH_FORCE)) : h != start)) {
 			return 0;
 		}
 		f->fetching = 1;
 		f->at = 0;
-		f->last &= FETCH_FORCE;
+		f->last &= FETCH_KEPT;
 	} else if (h == c->fetchStop) {
 		f->last |= FETCH_STOP;   // (one at the start's own clock is missed)
 	}
@@ -1833,7 +1838,7 @@ static unsigned planeStep(const struct Ami* a, struct PlaneState* f, uint32_t h)
 		f->last |= FETCH_STOP;
 	}
 	if (!f->at && f->last & FETCH_STOP) {
-		f->last = FETCH_LAST | (f->last & FETCH_FORCE);
+		f->last = FETCH_LAST | (f->last & FETCH_KEPT);
 	}
 	// AGA's fetches: a word, two or four at once, and then as much longer until the next. What there is of a unit
 	// past its eight slots is free
