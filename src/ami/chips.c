@@ -2810,7 +2810,12 @@ static void writeRegister(struct Ami* a, uint32_t reg, uint16_t data, uint64_t s
 		return;
 	}
 	if (reg >= 0x0E0 && reg < (aga(a) ? 0x100u : 0x0F8u)) {
-		setHalf(&c->planePointer[(reg - 0x0E0) >> 2], reg, data);
+		// (One in the clock before that plane's fetch is lost: vAmigaTS's drop11 to 66)
+		struct PlaneState f = { c->fetching, c->fetchLast, c->fetchAt };
+		unsigned const plane = (reg - 0x0E0) >> 2;
+		if (c->drawTo >= AMI_LINE_CLOCKS || (planeStep(a, &f, c->drawTo) & 15) != plane + 1) {
+			setHalf(&c->planePointer[plane], reg, data);
+		}
 		return;
 	}
 	if (reg >= 0x0A0 && reg < 0x0E0) {
