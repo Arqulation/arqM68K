@@ -120,6 +120,7 @@ static void adpcmCommand(struct X68* x, uint8_t v) {
 		x68DmaAsk(x, 3, false);
 	} else if (v & 2) {
 		if (!a->playing) {
+			soundRun(x);            // (up to now it was as loud as the last one ended)
 			a->playing = 1;
 			a->signal = 0;
 			a->step = a->high = 0;
