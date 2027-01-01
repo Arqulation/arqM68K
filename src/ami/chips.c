@@ -726,11 +726,10 @@ static uint32_t superHalf(uint16_t color, int shift) {
 	return (uint32_t) ((c >> 8 & 3) * 0x55) << 16 | (uint32_t) ((c >> 4 & 3) * 0x55) << 8 | (uint32_t) ((c & 3) * 0x55);
 }
 static unsigned superDot(struct AmiChips* c, const struct SpriteDot* sprite, uint32_t* out) {
-	unsigned const count = c->mode >> 12 & 7;
 	unsigned pixel[4], seen = 0;
 	for (int i = 0; i < 4; i++) {
 		pixel[i] = (unsigned) (c->shift[0] >> 15) | (unsigned) (c->shift[1] >> 15) << 1;
-		pixel[i] &= c->windowOn ? count > 1 ? 3u : count : 0u;
+		pixel[i] = c->windowOn ? pixel[i] : 0;
 		seen |= pixel[i];
 		for (int p = 0; p < 6; p++) {
 			c->shift[p] = (uint16_t) (c->shift[p] << 1);
@@ -750,23 +749,45 @@ static unsigned superDot(struct AmiChips* c, const struct SpriteDot* sprite, uin
 	return seen;
 }
 
+// The new words for the first, third and fifth planes, or the others. How many planes there are counts here: a word goes
+// on to its end when that changes (vAmigaTS's bpl0dat2 to 4, on an A500 and an A1200)
+static void planesLoad(struct AmiChips* c, unsigned first) {
+	unsigned const count = c->mode >> 12 & 7;
+	for (unsigned p = first; p < 6; p += 2) {
+		c->shift[p] = p < count ? c->planesHeld[p] : 0;
+	}
+	c->planesNew &= first ? 1 : 2;
+}
+
+// The planes still meet in the dot the window closes at, where there may be nothing left of them (vAmigaTS's sprcoll8 and
+// sprcoll8d have that, and sprcollbrd1 and 2, whose planes go on past the window, don't. It could be one before it opens)
+static void planesClose(struct AmiChips* c) {
+	unsigned planes = 0;
+	for (unsigned p = 0; p < 6 && c->planesSeen; p++) {
+		planes |= (unsigned) (c->shift[p] >> 15) << p;
+	}
+	if (c->planesSeen) {
+		collide(c, planes, 0);
+	}
+}
+
 // One low-resolution dot: two of the picture's
 static void dot(struct AmiChips* c, uint32_t x, uint32_t* out) {
 	if (x == c->windowOpens) {
 		c->windowOn = 1;
 	}
-	if (x == c->windowCloses) {
-		c->windowOn = 0;
-	}
+	bool const closes = x == c->windowCloses && c->windowOn;
+	c->windowOn = closes ? 0 : c->windowOn;
 	bool const high = c->mode & 0x8000;
 	unsigned const late = wordDots(c->mode), at = (x - 1) & late;
 	if (c->planesNew & 1 && at == (c->con1 & late)) {
-		c->shift[0] = c->planesHeld[0], c->shift[2] = c->planesHeld[2], c->shift[4] = c->planesHeld[4];
-		c->planesNew &= 2;
+		planesLoad(c, 0);
 	}
 	if (c->planesNew & 2 && at == (c->con1 >> 4 & late)) {
-		c->shift[1] = c->planesHeld[1], c->shift[3] = c->planesHeld[3], c->shift[5] = c->planesHeld[5];
-		c->planesNew &= 1;
+		planesLoad(c, 1);
+	}
+	if (closes) {
+		planesClose(c);
 	}
 	for (int n = 0; n < 8; n++) {
 		struct AmiSprite* const s = &c->sprite[n];
@@ -792,7 +813,7 @@ static void dot(struct AmiChips* c, uint32_t x, uint32_t* out) {
 				planes |= (unsigned) (c->shift[p] >> 15) << p;
 				c->shift[p] = (uint16_t) (c->shift[p] << 1);
 			}
-			planes &= c->windowOn ? (1u << (count < 6 ? count : 6)) - 1 : 0;
+			planes = c->windowOn ? planes : 0;
 			seen |= planes;
 		} else {
 			planes = seen;
@@ -879,17 +900,15 @@ static void plain(struct Ami* a, unsigned dots, uint32_t* out) {
 		return;
 	}
 	bool const high = c->mode & 0x8000;
-	unsigned const count = c->mode >> 12 & 7, planes = count < 6 ? count : 6, mask = c->clxcon >> 6 & 0x3F;
+	unsigned const count = c->mode >> 12 & 7, mask = c->clxcon >> 6 & 0x3F;
 	bool const hold = (c->mode & 0xC00) == 0x800 && count >= 5;
 	uint64_t bits[2] = { 0, 0 };
 	unsigned const step = high ? 2 * dots : dots;
 	for (unsigned p = 0; p < 6; p++) {
 		uint16_t const v = c->shift[p];
 		if (v) {
-			if (p < planes) {
-				bits[0] |= spread[v >> 8] << p;
-				bits[1] |= spread[v & 0xFF] << p;
-			}
+			bits[0] |= spread[v >> 8] << p;
+			bits[1] |= spread[v & 0xFF] << p;
 			c->shift[p] = (uint16_t) (step < 16 ? v << step : 0);
 		}
 	}
@@ -1105,7 +1124,7 @@ static uint32_t lisaColor(struct AmiChips* c, unsigned planes, unsigned count, b
 // What stays the same through a run of dots, places in quarters. They're drawn two at a time (unit), unless something
 // happens between those
 struct LisaRun {
-	unsigned step, count, some, late, one, two, pixel, unit;   // step: how many quarters a pixel lasts
+	unsigned step, count, late, one, two, pixel, unit;   // step: how many quarters a pixel lasts
 	uint32_t open, close;
 	bool black, anywhere;
 	unsigned sprites;   // those that are on or start in it, a bit each
@@ -1121,13 +1140,13 @@ static void lisaEvents(struct AmiChips* c, const struct LisaRun* r, uint32_t at)
 	unsigned const phase = at - 4;
 	if (c->planesNew & 1 && !((phase ^ r->one) & r->late)) {
 		for (int p = 0; p < 8; p += 2) {
-			l->shift[p] = l->held[p];
+			l->shift[p] = (unsigned) p < r->count ? l->held[p] : 0;
 		}
 		c->planesNew &= 2;
 	}
 	if (c->planesNew & 2 && !((phase ^ r->two) & r->late)) {
 		for (int p = 1; p < 8; p += 2) {
-			l->shift[p] = l->held[p];
+			l->shift[p] = (unsigned) p < r->count ? l->held[p] : 0;
 		}
 		c->planesNew &= 1;
 	}
@@ -1154,7 +1173,7 @@ static uint32_t lisaUnit(struct AmiChips* c, const struct LisaRun* r, uint32_t a
 	}
 	struct LisaSprite const s = lisaSprites(c, at, r->pixel, r->unit);
 	bool const inside = c->windowOn && c->planesSeen;
-	planes &= c->windowOn ? r->some : 0;
+	planes = c->windowOn ? planes : 0;
 	bool behind;
 	uint32_t color = lisaColor(c, planes, r->count, !((phase - r->one) % r->step), s.front, &behind);
 	// (The border doesn't have con4's mask: vAmigaTS's bplam1 and 5)
@@ -1281,13 +1300,17 @@ static unsigned lisaPlanes(struct AmiChips* c, const struct LisaRun* r, uint32_t
 	bool const whole = !((gone | gone2 | n) & (step - 1));
 	unsigned const each = whole ? step : 1, count = n >> (each >> 1);
 	if (whole) {
-		lisaWhole(l, r->count, count, numbers);
+		unsigned planes = r->count;
+		for (unsigned p = planes; p < 8; p++) {
+			planes = l->shift[p] ? p + 1 : planes;
+		}
+		lisaWhole(l, planes, count, numbers);
 	} else {
 		memset(numbers, 0, n);
 		lisaShift(l, 0, gone, step, n, numbers);
 		lisaShift(l, 1, gone2, step, n, numbers);
 	}
-	unsigned const some = c->windowOn ? r->some : 0, mask = l->con4 >> 8;
+	unsigned const some = c->windowOn ? 0xFF : 0, mask = l->con4 >> 8;
 	uint32_t many[64];
 	uint32_t* const colors = inside && each == 1 ? to : many;
 	if (holds) {
@@ -1343,7 +1366,7 @@ static void lisaUnits(struct AmiChips* c, const struct LisaRun* r, uint32_t at, 
 		any = c->lisa.sprite[i].left;
 	}
 	any = any && lisaSpriteRow(c, r->pixel, r->unit, n, row);
-	unsigned const each = lisaPlanes(c, r, at, n, to, numbers), some = c->windowOn ? r->some : 0;
+	unsigned const each = lisaPlanes(c, r, at, n, to, numbers), some = c->windowOn ? 0xFF : 0;
 	bool const inside = c->windowOn && c->planesSeen;
 	unsigned last = 0;
 	for (uint32_t i = 0; any && i < n; i++) {
@@ -1365,7 +1388,7 @@ static void lisaDots(struct AmiChips* c, uint32_t x, uint32_t n, uint32_t* out) 
 	unsigned const step = c->mode & 0x40 ? 1 : c->mode & 0x8000 ? 2 : 4, count = planeCount(c->mode), kind = c->con3 >> 6 & 3;
 	bool const extra = c->mode & 1;
 	struct LisaRun r = {
-		.step = step, .count = count, .some = (1u << count) - 1, .late = 16 * fetchWords(c->lisa.fmode) * step - 1,
+		.step = step, .count = count, .late = 16 * fetchWords(c->lisa.fmode) * step - 1,
 		.one = (c->con1 & 15u) << 2 | (c->con1 >> 8 & 3) | (c->con1 >> 10 & 3u) << 6,
 		.two = (c->con1 >> 4 & 15u) << 2 | (c->con1 >> 12 & 3) | (c->con1 >> 14 & 3u) << 6,
 		.pixel = kind == 3 ? 1 : kind == 2 || (!kind && step == 1) ? 2 : 4,
@@ -1436,20 +1459,22 @@ static void dots(struct Ami* a, uint32_t x, uint32_t n, uint32_t* out) {
 		n -= most;
 		while (most) {
 			c->windowOn = x == open ? 1 : c->windowOn;
-			c->windowOn = x == close ? 0 : c->windowOn;
+			bool const closes = x == close && c->windowOn;
+			c->windowOn = closes ? 0 : c->windowOn;
 			uint32_t run = sooner(sooner(most, x, open), x, close);
 			if (c->planesNew) {
 				unsigned const at = x - 1, one = (c->con1 - at) & late, two = ((c->con1 >> 4) - at) & late;
 				if (c->planesNew & 1 && !one) {
-					c->shift[0] = c->planesHeld[0], c->shift[2] = c->planesHeld[2], c->shift[4] = c->planesHeld[4];
-					c->planesNew &= 2;
+					planesLoad(c, 0);
 				}
 				if (c->planesNew & 2 && !two) {
-					c->shift[1] = c->planesHeld[1], c->shift[3] = c->planesHeld[3], c->shift[5] = c->planesHeld[5];
-					c->planesNew &= 1;
+					planesLoad(c, 1);
 				}
 				run = c->planesNew & 1 && one < run ? one : run;
 				run = c->planesNew & 2 && two < run ? two : run;
+			}
+			if (closes) {
+				planesClose(c);
 			}
 			if (run > late + 1u && c->shift[0] | c->shift[1] | c->shift[2] | c->shift[3] | c->shift[4] | c->shift[5]) {
 				run = late + 1;
