@@ -30,7 +30,7 @@ every game of its kind starts and answers input.
 - [ ] Speed: only what changes worked out for each colour clock
 - [x] Writing to disks, what's written kept beside the saves
 - [x] Four drives, each past the first with the game's next disk in it
-- [x] Joysticks, mouse, keyboard, the on-screen keyboard (arqZ80's, shared)
+- [x] Joysticks, paddles and analog joysticks, mouse, keyboard, the on-screen keyboard (arqZ80's, shared)
 - [x] Disk swapping and playlists (arqMSX's, shared)
 - [x] The memory expansion as an option, for early games that only start without it
 - [x] The machine a game needs, by a table of hashes

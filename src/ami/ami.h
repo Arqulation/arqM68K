@@ -44,6 +44,8 @@ struct AmiInput {
 	uint8_t lines[2];            // port 1's, the mouse's, and port 2's, the joystick's
 	uint8_t pad[2];              // the pads' other buttons
 	bool pads;                   // the CD32's pads are plugged in, not joysticks
+	bool paddles;                // or a pair of paddles or an analog joystick in each port, their buttons the lines for left and right
+	uint8_t paddle[2][2];        // how far X and Y are turned
 	int mouseX, mouseY;          // how far it moved, right and down
 	enum AmiPort port;
 };

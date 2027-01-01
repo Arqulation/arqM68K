@@ -87,6 +87,12 @@ static void giveInput(const char* p, int frame) {
 			ami.input.keys[n >> 3 & 15] = (uint8_t) (down ? ami.input.keys[n >> 3 & 15] | bit : ami.input.keys[n >> 3 & 15] & ~bit);
 		} else if (what == 'p') {
 			ami.input.pad[1] = (uint8_t) (down ? n : 0);
+		} else if (what == 'v') {   // a paddle's turns in each port, Y * 256 + X
+			ami.input.paddles = down;
+			ami.input.port = AMI_PORT_JOYSTICK;
+			for (int i = 0; i < 4; i++) {
+				ami.input.paddle[i >> 1][i & 1] = (uint8_t) (i & 1 ? n >> 8 : n);
+			}
 		} else if (what == 'a' || what == 'b') {
 			ami.input.lines[what == 'b'] = (uint8_t) (down ? n : 0);
 		} else {

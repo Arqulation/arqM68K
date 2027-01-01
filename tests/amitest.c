@@ -92,6 +92,23 @@ static void input(void) {
 	check("the fire buttons", amiRead(&ami, 0xBFE000, 0, 1) & 0xC0, 0x40);
 	check("the others", amiRead(&ami, 0xDFF016, 1, 1) & 0x5500, 0x4100);
 	ami.input.lines[0] = ami.input.lines[1] = 0;
+	// Paddles: each counter stops at its own's turn, and without one goes around
+	amiRunFrame(&ami);
+	ami.input.paddles = true;
+	ami.input.paddle[1][0] = 200;
+	ami.input.paddle[1][1] = 35;
+	amiWrite(&ami, 0xDFF034, 1, 1, 1);
+	check("the pins empty", amiRead(&ami, 0xDFF016, 1, 1) & 0x5000, 0);
+	amiRunFrame(&ami);
+	check("a pair of paddles", amiRead(&ami, 0xDFF014, 1, 1), 35 << 8 | 200);
+	check("and the pins charged", amiRead(&ami, 0xDFF016, 1, 1) & 0x5000, 0x5000);
+	ami.input.paddles = false;
+	amiWrite(&ami, 0xDFF034, 1, 1, 1);
+	amiRunFrame(&ami);
+	int const turns = amiRead(&ami, 0xDFF014, 1, 1);
+	check("nothing plugged in", (turns & 0xFF) == turns >> 8 && (turns & 0xFF) >= 47 && (turns & 0xFF) <= 50, 1);
+	amiWrite(&ami, 0xDFF034, 0xFF00, 1, 1);
+	check("pins driven high", amiRead(&ami, 0xDFF016, 1, 1) & 0x5500, 0x5500);
 	ami.input.mouseX = -3;
 	ami.input.mouseY = 5;
 	amiRunFrame(&ami);

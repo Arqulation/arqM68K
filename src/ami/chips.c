@@ -2354,12 +2354,16 @@ static void potWrite(struct AmiChips* c, uint16_t data) {
 	}
 	c->potPins &= (uint8_t) ~(potHigh(c) * 0x11);
 }
-static void potLine(struct AmiChips* c) {
+static void potLine(struct Ami* a) {
+	struct AmiChips* const c = &a->m.chips;
 	bool const again = c->potWait && !--c->potWait;
 	for (unsigned i = 0; i < 4; i++) {
 		if (c->potPins >> i & 1) {
 			uint8_t* const count = i & 1 ? &c->potY[i >> 1] : &c->potX[i >> 1];
 			*count = again ? 0 : (uint8_t) (*count + 1);
+			if (a->input.paddles && !c->potWait && *count == a->input.paddle[i >> 1][i & 1] && (i > 1 || c->stick)) {
+				c->potPins &= (uint8_t) ~(0x11u << i);
+			}
 		}
 	}
 }
@@ -2371,7 +2375,7 @@ static void lineStart(struct Ami* a) {
 	c->h = c->drawTo = 0;
 	c->spritesAt = 0;
 	c->drawn = 0;
-	potLine(c);
+	potLine(a);
 	if (++c->v >= c->fieldLines + 256u) {
 		c->v = 0;
 		c->longField = c->con0 & 4 ? !c->longField : c->longField;

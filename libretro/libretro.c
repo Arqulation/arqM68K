@@ -123,10 +123,11 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_m68k_pads", "Controller Type", NULL,
 		"Auto: the CD32 has its own pads and the other machines joysticks. Some hard-disk games use a CD32 pad's buttons too. "
 		"A is its red button, B blue, X yellow, Y green, L and R the shoulders and Start is play; with joysticks, those past A and B press keys. "
+		"Paddles, or an analog joystick, are an Amiga's or the STE's: the left stick turns them, X's across and Y's up and down, and A and B are their buttons. "
 		"Jaguar pads go in the STE's two extra ports, for the few games that read them: Y is C, X option, Start pause, L *, R # and L3 0. "
-		"So do paddles, which the left stick turns, X's across and Y's up and down, with A and B their buttons; and a light gun, which a touch or the mouse aims and fires.",
+		"So does a light gun, which a touch or the mouse aims and fires.",
 		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joysticks" }, { "cd32", "CD32 Pads" }, { "jaguar", "Jaguar Pads (STE)" },
-			{ "paddles", "Paddles (STE)" }, { "gun", "Light Gun (STE)" }, { NULL, NULL } }, "auto" },
+			{ "paddles", "Paddles (Amiga, STE)" }, { "gun", "Light Gun (STE)" }, { NULL, NULL } }, "auto" },
 	{ "arq_m68k_left_stick_dpad", "Left Stick as D-Pad", NULL,
 		"The left stick presses the D-pad too. Off: the game ignores the left stick.",
 		NULL, "input", SWITCH_VALUES, "enabled" },
@@ -327,7 +328,7 @@ static void giveDescriptors(void) {
 	unsigned n = 0;
 	for (unsigned port = 0; port < 2; port++) {
 		for (int i = 0; i < STICK; i++) {
-			if (jaguarPads && stick[i].line >= AMI_FIRE) {
+			if ((jaguarPads && stick[i].line >= AMI_FIRE) || (!other && paddles && stick[i].line < AMI_FIRE)) {
 				continue;
 			}
 			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, stick[i].id,
@@ -372,7 +373,7 @@ static void readOptions(void) {
 	ami.input.port = optionIs(environ_cb, "arq_m68k_port1", "mouse") ? AMI_PORT_MOUSE :
 		optionIs(environ_cb, "arq_m68k_port1", "joystick") ? AMI_PORT_JOYSTICK : AMI_PORT_AUTO;
 	jaguarPads = other && other->extraPorts && other->extraPorts() && optionIs(environ_cb, "arq_m68k_pads", "jaguar");
-	paddles = other && other->extraPorts && other->extraPorts() && optionIs(environ_cb, "arq_m68k_pads", "paddles");
+	paddles = (!other || (other->extraPorts && other->extraPorts())) && optionIs(environ_cb, "arq_m68k_pads", "paddles");
 	lightGun = other && other->extraPorts && other->extraPorts() && optionIs(environ_cb, "arq_m68k_pads", "gun");
 	ami.input.pads = !other && (optionIs(environ_cb, "arq_m68k_pads", "cd32") || (ami.model == AMI_CD32 && !optionIs(environ_cb, "arq_m68k_pads", "joystick")));
 	stickMouse = !optionIs(environ_cb, "arq_m68k_mouse_stick", "disabled");
@@ -432,7 +433,7 @@ static void readInput(void) {
 		unsigned const port = (unsigned) i / JAGUAR_BUTTONS, b = (unsigned) i % JAGUAR_BUTTONS;
 		held.jaguar[port][jaguarButtons[b].row] |= pads[port][jaguarButtons[b].id] ? jaguarButtons[b].line : 0;
 	}
-	held.paddles = paddles;
+	held.paddles = ami.input.paddles = paddles;
 	for (unsigned port = 0; paddles && port < 2; port++) {
 		held.paddleButtons[port] = (uint8_t) (pads[port][RETRO_DEVICE_ID_JOYPAD_A] | pads[port][RETRO_DEVICE_ID_JOYPAD_B] << 1);
 		for (unsigned axis = 0; axis < 2 && !(port == 0 && oskTakesPad()); axis++) {
@@ -456,7 +457,8 @@ static void readInput(void) {
 		for (int i = 0; i < STICK; i++) {
 			lines |= pads[port][stick[i].id] ? stick[i].line : 0;
 		}
-		ami.input.lines[!port] = lines;
+		ami.input.lines[!port] = !paddles ? lines : (uint8_t) ((held.paddleButtons[port] & 1 ? AMI_LEFT : 0) | (held.paddleButtons[port] & 2 ? AMI_RIGHT : 0));
+		memcpy(ami.input.paddle[!port], held.paddle[port], sizeof(held.paddle[port]));
 		ami.input.pad[!port] = 0;
 		for (int i = 0; i < PAD_BUTTONS; i++) {
 			ami.input.pad[!port] |= pads[port][padButtons[i].id] ? padButtons[i].button : 0;
