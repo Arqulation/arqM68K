@@ -2051,9 +2051,10 @@ static uint16_t beam(const struct AmiChips* c, unsigned slot) { return (uint16_t
 // And as the 68000 reads it, a slot having gone by, at the end of its cycle
 static uint32_t beamRead(const struct AmiChips* c) { return beamAt(c, c->h + 1u); }
 
+// (The copper doesn't see the blitter's end in the clock right after it: vAmigaTS's cputim1 to cputim4)
 static bool copperReached(const struct AmiChips* c) {
 	uint16_t const mask = c->copWord[1] | 0x8000;
-	return (beam(c, c->h) & mask & 0xFFFE) >= (c->copWord[0] & mask & 0xFFFE) && (c->copWord[1] & 0x8000 || !c->blit.busy);
+	return (beam(c, c->h) & mask & 0xFFFE) >= (c->copWord[0] & mask & 0xFFFE) && (c->copWord[1] & 0x8000 || !(c->blit.busy || c->blit.told == 2));
 }
 
 static void copperJump(struct AmiChips* c, int which) {
@@ -2064,6 +2065,7 @@ static void copperJump(struct AmiChips* c, int which) {
 
 static void writeRegister(struct Ami* a, uint32_t reg, uint16_t data, uint64_t slot);
 
+enum { COPPER_STARTS = 4 };
 static bool copperSlot(struct Ami* a, bool taken) {
 	struct AmiChips* const c = &a->m.chips;
 	// A wait for $E0 isn't over in that slot when a bitplane had the one before (vAmigaTS's steal1 to steal3)
@@ -2120,6 +2122,9 @@ static bool copperSlot(struct Ami* a, bool taken) {
 			} else {
 				writeRegister(a, reg, c->copWord[1], c->clock + 1);   // (Paula has it a clock after the 68000 would give it)
 				c->spritesWere |= reg == 0x096 ? BY_COPPER : 0;
+				if ((reg == 0x058 || (reg == 0x05E && ecs(a))) && c->blit.wait == 2 && !(c->blit.con1 & 1)) {
+					c->blit.wait = COPPER_STARTS;
+				}
 			}
 		}
 		return true;
@@ -2139,8 +2144,14 @@ static bool copperSlot(struct Ami* a, bool taken) {
 
 // --- The blitter
 
-// The slots of a word, by the channels in use (table 6-2): D's is for the word before
-static const char* const sequences[16] = { "--", "-D", "C-", "C-D", "B--", "B-D", "BC-", "BC-D", "A-", "AD", "AC", "ACD", "AB-", "ABD", "ABC", "ABCD" };
+// The slots of a word, by the channels in use (table 6-2): D's is for the word before. Filling takes a clock more where
+// C leaves none for it. Which ones are free is by vAmigaTS's cputim1 to cputim4
+static const char* const sequences[16] = { "--", "-D", "C-", "C-D", "--B", "B-D", "B-C", "B-CD", "A-", "AD", "AC", "ACD", "A-B", "ABD", "ABC", "ABCD" };
+static const char* blitSequence(const struct AmiBlitter* b) {
+	static const char* const filling[4] = { "--D", "B--D", "A-D", "A-BD" };
+	unsigned const use = b->con0 >> 8 & 15;
+	return b->con1 & 0x18 && (use & 3) == 1 ? filling[use >> 2] : sequences[use];
+}
 
 static uint16_t minterms(uint8_t which, uint16_t x, uint16_t y, uint16_t z) {
 	uint16_t r = 0;
@@ -2307,7 +2318,9 @@ static bool blitSlot(struct Ami* a, bool taken) {
 		return false;
 	}
 	if (b->wait) {
-		b->wait -= !taken;
+		// (Started by the copper, a copy's first clock of two goes by even if the bitplanes have it: vAmigaTS's copbbusy2 to
+		// copbbusy7. COPPER_STARTS is the clock of the copper's own write)
+		b->wait = b->wait > 2 ? b->wait == COPPER_STARTS ? 3 : 1 : b->wait - !taken;
 		return false;
 	}
 	bool used = false;
@@ -2325,11 +2338,9 @@ static bool blitSlot(struct Ami* a, bool taken) {
 			used = true;
 		}
 	} else {
-		unsigned const use = b->con0 >> 8 & 15;
-		const char* const sequence = sequences[use];
-		// (Filling takes a clock more where C leaves none for it)
-		bool const more = b->con1 & 0x18 && (use & 3) == 1;
-		char const slot = sequence[b->step] ? sequence[b->step] : '-';
+		const char* const sequence = blitSequence(b);
+		size_t const length = strlen(sequence);
+		char const slot = b->step < length ? sequence[b->step] : '-';
 		if (taken) {
 			return false;   // (even a clock that needs no slot waits for one the DMA has left)
 		}
@@ -2348,9 +2359,11 @@ static bool blitSlot(struct Ami* a, bool taken) {
 					b->data[n] = data;
 				}
 			}
+		} else if (slot == 'D' && length == 4 && sequence[1] == '-') {
+			used = true;   // (the first word has none to write, but nobody else gets these copies' slot for it)
 		}
 		b->step++;
-		if (b->step >= strlen(sequence) + more) {
+		if (b->step >= length) {
 			b->step = 0;
 			blitWord(b);
 		}
@@ -3207,7 +3220,7 @@ void chipsLoaded(struct Ami* a) {
 	struct AmiBlitter* const b = &c->blit;
 	b->busy &= 1, b->zero &= 1, b->fillCarry &= 1;
 	b->step &= 3;
-	unsigned const words = (unsigned) strlen(sequences[b->con0 >> 8 & 15]);
+	unsigned const words = (unsigned) strlen(blitSequence(b));
 	b->step = b->con1 & 1 || b->step < words ? b->step : 0;
 	if (b->busy) {   // (starting one sets these)
 		b->width = b->width && b->width <= 64 ? b->width : 1;
