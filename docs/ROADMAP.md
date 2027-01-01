@@ -45,7 +45,7 @@ every game of its kind starts and answers input.
 - [x] AGA: 8 bitplanes, 256 colours of 24 bits, HAM8, wide fetches, 64-dot sprites, lines doubled, against photos of an A1200
 - [x] The 68EC020 (Arqulators): its instructions, cache and the bus of an A1200. How long its ROM takes is a guess
 - [x] The A1200 at full speed on the slowest handheld, the picture drawn on a second core. Left: single frames over 20 ms
-- [ ] The left edge of a sprite at a line's first bitplane word, which photos of every model have a dot or two sooner
+- [x] The left edge of a sprite at a line's first bitplane word, two dots before it
 - [x] Gayle's IDE port, and fast memory on an expansion board
 - [ ] The battery clock
 

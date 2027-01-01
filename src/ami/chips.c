@@ -1507,12 +1507,14 @@ static void deniseWrite(struct AmiChips* c, uint32_t reg, uint64_t wide) {
 	}
 }
 
+// (Sprites show from a clock before the word does: vAmigaTS's newclip1 to 8, on an A500 and an A1200)
 static void planesArrive(struct AmiChips* c) {
+	c->planesSeen |= c->planesTrip && c->planesTrip <= 2;
 	if (c->planesTrip == 1) {
 		c->planesTrip = 0;
 		memcpy(c->planesHeld, c->planesOnWay, sizeof(c->planesHeld));
 		memcpy(c->lisa.held, c->lisa.onWay, sizeof(c->lisa.held));
-		c->planesNew = 3, c->planesSeen = 1;
+		c->planesNew = 3;
 	}
 }
 
@@ -1525,8 +1527,8 @@ static void deniseDraw(struct Ami* a) {
 	while (h < end) {
 		uint32_t n = end - h;
 		planesArrive(c);
-		if (c->planesTrip && n > c->planesTrip - 1u) {
-			n = c->planesTrip - 1u;
+		if (c->planesTrip && n > c->planesTrip - (c->planesTrip > 2 ? 2u : 1u)) {
+			n = c->planesTrip - (c->planesTrip > 2 ? 2u : 1u);
 		}
 		while (c->lates && c->late[0].left == 1) {
 			deniseWrite(c, c->late[0].reg, c->late[0].data);
