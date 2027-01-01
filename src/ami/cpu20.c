@@ -293,6 +293,7 @@ static void stopped(void) {
 #define M68020_STOPPED() stopped()
 #define M68020_ACKNOWLEDGE(level) (M68020_AUTOVECTOR + (level))
 #define M68020_CACHE(bits) cacheControl(bits)
+#define M68020_RESETS() amiResetPin(machine)
 #ifdef AMI_CPU30
 #define M68020_MC68030 1
 #define M68020_ACCESS cpu20.access

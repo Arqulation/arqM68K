@@ -1273,6 +1273,45 @@ static void eventCounts(void) {
 }
 
 // The motor's line as a drive is selected: low before the write, after it, both or neither
+// A program that resets the machine and jumps to address 2, where the ROM must be again, as its own start is
+static void resetPin(void) {
+	static const uint16_t program[] = {
+		0x1111, 0x4EF9, 0x00F8, 0x0010, 0, 0, 0, 0,   // the start, and a JMP there
+		0x4FF8, 0x2000,                               // LEA $2000,A7
+		0x13FC, 0x0003, 0x00BF, 0xE201,               // MOVE.B #3,$BFE201: the port's low bits are outputs
+		0x13FC, 0x0002, 0x00BF, 0xE001,               // MOVE.B #2,$BFE001: the ROM off address 0
+		0x5278, 0x0100, 0x0C78, 0x0002, 0x0100,       // ADDQ.W #1,$100; CMPI.W #2,$100
+		0x6710, 0x33FC, 0x8200, 0x00DF, 0xF096,       // BEQ.S the end; MOVE.W #$8200,$DFF096
+		0x41F8, 0x0002, 0x4E70, 0x4ED0, 0x60FE,       // LEA 2,A0; RESET; JMP (A0); BRA.S *
+	};
+	static const enum AmiModel models[] = { AMI_A500, AMI_A1200, AMI_A4000 };
+	static uint8_t kept[AMI_ROM_SIZE];
+	enum AmiModel const model = ami.model;
+	uint32_t const fast = ami.fastSize;
+	memcpy(kept, ami.rom, sizeof(kept));
+	for (unsigned i = 0; i < sizeof(program) / sizeof(*program); i++) {
+		ami.rom[i * 2] = (uint8_t) (program[i] >> 8), ami.rom[i * 2 + 1] = (uint8_t) program[i];
+	}
+	ami.fastSize = 4 << 20;
+	for (int i = 0; i < 3; i++) {
+		ami.model = models[i];
+		amiPower(&ami);
+		uint32_t const at = ami.m.fastAt;
+		ami.m.fastAt = at ? at : 0x200000;
+		ami.fast[5] = 0x5A;
+		frames(2);
+		check("started again by RESET", ami.chip[0x101], 2);
+		check("with its DMA off", ami.m.chips.dmacon, 0);
+		check("its board's memory gone, or its own still there", ami.m.fastAt, at);
+		check("and what was in it kept", ami.fast[5], 0x5A);
+	}
+	memcpy(ami.rom, kept, sizeof(kept));
+	ami.model = model;
+	ami.fastSize = fast;
+	amiPower(&ami);
+	frames(1);
+}
+
 static void motorLine(void) {
 	static const struct { uint8_t before, with; bool on; } cases[] = { { 0x7F, 0x77, 1 }, { 0x7F, 0xF7, 1 }, { 0xFF, 0x77, 1 }, { 0xFF, 0xF7, 0 } };
 	for (int i = 0; i < 4; i++) {
@@ -1713,6 +1752,7 @@ int main(void) {
 	ecs();
 	aga();
 	bigBox();
+	resetPin();
 	scsi();
 	cd32();
 	cdtv();

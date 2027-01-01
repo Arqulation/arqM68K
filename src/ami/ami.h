@@ -143,6 +143,7 @@ void amiInsert(struct Ami* ami, int drive, struct ArqDisk* disk);
 void amiHard(struct Ami* ami, uint8_t* data, uint32_t sectors, uint8_t* touched, uint64_t disk);
 void amiPower(struct Ami* ami);
 void amiReset(struct Ami* ami);   // the same, but the battery clock goes on
+void amiResetPin(struct Ami* ami);   // what the RESET instruction resets: all but the processor
 void amiRunFrame(struct Ami* ami);
 void amiEnd(void);                // stops the second core's thread, which the next frame starts again
 double amiClockHz(const struct Ami* ami);

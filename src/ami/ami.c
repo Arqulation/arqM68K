@@ -411,6 +411,19 @@ void amiReset(struct Ami* a) {
 	memcpy(a->m.cdtv.kept, kept, sizeof(kept));
 }
 
+// The processor's RESET instruction. "All memory and AUTOCONFIG cards disappear, and the ROM image appears at location
+// $00000000" (the Hardware Reference Manual's chapter 7); what's in the memory stays, and so does the processor's own state
+void amiResetPin(struct Ami* a) {
+	chipsRun(a, a->m.clock / 2);
+	idePower(a);
+	scsiPower(a);
+	chipsReset(a);
+	if (!amiIsBig(a)) {
+		a->m.fastAt = a->m.fastLow = a->m.fastOff = 0;
+	}
+	a->quietTo = a->plainTo = 0;
+}
+
 void amiRunFrame(struct Ami* a) {
 	// To the end of the field the beam is in
 	const struct AmiChips* const c = &a->m.chips;

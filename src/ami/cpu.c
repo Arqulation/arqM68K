@@ -118,7 +118,11 @@ void amiCpuRun(void) {
 		} else if (__builtin_expect(cpu.r.t, 0)) {
 			traced();
 		} else {
+			bool const supervisor = cpu.r.s;
 			m68kInstruction();
+			if (__builtin_expect(cpu.r.ird == 0x4E70, 0) && supervisor) {
+				amiResetPin(machine);
+			}
 		}
 	}
 }
