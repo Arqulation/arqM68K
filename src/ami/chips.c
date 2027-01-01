@@ -1538,6 +1538,10 @@ static void deniseWrite(struct AmiChips* c, uint32_t reg, uint64_t wide) {
 	case 0x100: c->mode = data; break;
 	case 0x102: c->con1 = data; break;
 	case 0x104: c->con2 = data; break;
+	case 0x110:   // (planesLeave)
+		c->planesHeld[0] = data, c->lisa.held[0] = wide;
+		c->planesNew = 3;
+		break;
 	}
 }
 
@@ -1632,8 +1636,15 @@ static void deniseLate(struct Ami* a, uint32_t reg, uint64_t data) {
 	lateAdd(c, reg, data);
 }
 
-static void planesLeave(struct AmiChips* c) {
+// Two can be on their way, the second a clock after the first: one of them was fetched and the other written by hand, and
+// only the first plane's differs (vAmigaTS's diwvmras: without the first, the fetched words were lost)
+static void planesLeave(struct Ami* a) {
+	struct AmiChips* const c = &a->m.chips;
 	planesArrive(c);   // (in super-high resolution there are some every two clocks)
+	if (c->planesTrip == LATE - 1) {
+		lateAdd(c, 0x110, aga(a) ? c->lisa.planes[0] : c->planes[0]);
+		return;
+	}
 	memcpy(c->planesOnWay, c->planes, sizeof(c->planesOnWay));
 	memcpy(c->lisa.onWay, c->lisa.planes, sizeof(c->lisa.onWay));
 	c->planesTrip = LATE;
@@ -1680,7 +1691,7 @@ static uint32_t behindDo(struct Ami* a, uint32_t at) {
 		for (int i = 0; i < 8; i++) {
 			c->lisa.planes[i] = behind.words[at++ % TELL_WORDS];
 		}
-		planesLeave(c);
+		planesLeave(a);
 	}
 	}
 	return at;
@@ -1789,7 +1800,7 @@ static void planesFetched(struct Ami* a) {
 	struct AmiChips* const c = &a->m.chips;
 	if (!behind.on) {
 		deniseDraw(a);
-		planesLeave(c);
+		planesLeave(a);
 		return;
 	}
 	uint64_t some[2] = { 0, 0 };
